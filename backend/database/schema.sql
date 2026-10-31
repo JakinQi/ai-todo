@@ -63,6 +63,9 @@ CREATE TABLE task_groups(
     name VARCHAR(100) NOT NULL,
     description VARCHAR(500) DEFAULT NULL,
     owner_id BIGINT NOT NULL,
+    creator_id BIGINT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    archived_at DATETIME DEFAULT NULL,
 
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -72,7 +75,10 @@ CREATE TABLE task_groups(
 
     CONSTRAINT fk_task_groups_owner
         FOREIGN KEY (owner_id)
-        REFERENCES users(id)
+        REFERENCES users(id),
+
+    CONSTRAINT fk_task_groups_creator
+        FOREIGN KEY (creator_id) REFERENCES users(id)
 );
 
 CREATE TABLE task_group_members (
@@ -80,6 +86,9 @@ CREATE TABLE task_group_members (
     group_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     role VARCHAR(20) NOT NULL DEFAULT 'MEMBER',
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    membership_version BIGINT NOT NULL DEFAULT 1,
+    left_at DATETIME DEFAULT NULL,
     joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT uk_task_group_members_group_user
@@ -105,6 +114,10 @@ CREATE TABLE task_group_invitations(
     inviter_id BIGINT NOT NULL,
     invitee_id BIGINT NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    recovery_snapshot VARCHAR(64) DEFAULT NULL,
+    recovery_task_ids TEXT DEFAULT NULL,
+    recovery_step_ids TEXT DEFAULT NULL,
+    invitee_membership_version BIGINT DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     handled_at DATETIME DEFAULT NULL,
 
@@ -190,4 +203,51 @@ CREATE TABLE group_task_steps(
     CONSTRAINT fk_group_task_steps_assignee
         FOREIGN KEY (assignee_id)
         REFERENCES users(id)
+);
+
+CREATE TABLE group_rejoin_requests (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    group_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    handled_by BIGINT DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    handled_at DATETIME DEFAULT NULL,
+    INDEX idx_rejoin_group_status (group_id, status),
+    INDEX idx_rejoin_user (user_id, id),
+    FOREIGN KEY (group_id) REFERENCES task_groups(id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (handled_by) REFERENCES users(id)
+);
+
+CREATE TABLE group_ownership_transfers (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    group_id BIGINT NOT NULL,
+    from_user_id BIGINT NOT NULL,
+    to_user_id BIGINT NOT NULL,
+    to_membership_version BIGINT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    handled_at DATETIME DEFAULT NULL,
+    INDEX idx_transfer_group_status (group_id, status),
+    INDEX idx_transfer_recipient (to_user_id, id),
+    INDEX idx_transfer_sender (from_user_id, id),
+    FOREIGN KEY (group_id) REFERENCES task_groups(id),
+    FOREIGN KEY (from_user_id) REFERENCES users(id),
+    FOREIGN KEY (to_user_id) REFERENCES users(id)
+);
+
+CREATE TABLE group_notifications (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    group_id BIGINT NOT NULL,
+    type VARCHAR(50) NOT NULL,
+    resource_id BIGINT DEFAULT NULL,
+    message VARCHAR(500) NOT NULL,
+    payload TEXT NOT NULL,
+    read_at DATETIME DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_notification_user_id (user_id, id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (group_id) REFERENCES task_groups(id)
 );

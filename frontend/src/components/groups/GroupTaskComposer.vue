@@ -1,4 +1,5 @@
 <script setup>
+import DueWheelPicker from '../common/DueWheelPicker.vue'
 import {
   AlignLeft,
   CalendarDays,
@@ -80,6 +81,7 @@ const emit = defineEmits([
   'toggle-custom-due',
   'update-date-part',
   'update-time-part',
+  'due-change',
   'resize-start',
   'resize-reset',
   'resize-keydown'
@@ -302,30 +304,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeAssigneeM
 
           <Transition name="property-reveal">
             <div v-if="customDueOpen" class="due-custom-fields">
-              <div class="date-part-grid create-date-grid" aria-label="团队任务截止日期">
-                <label v-for="part in ['year', 'month', 'day']" :key="part">
-                  <span>{{ { year: '年', month: '月', day: '日' }[part] }}</span>
-                  <input
-                    :value="dateParts[part]"
-                    inputmode="numeric"
-                    :maxlength="part === 'year' ? 4 : 2"
-                    :placeholder="{ year: '2026', month: '08', day: '31' }[part]"
-                    @input="emit('update-date-part', part, $event.target.value)"
-                  />
-                </label>
-              </div>
-
-              <div class="time-part-grid create-time-grid" aria-label="团队任务截止时间">
-                <label>
-                  <span>时</span>
-                  <input :value="timeParts.hour" inputmode="numeric" maxlength="2" placeholder="23" @input="emit('update-time-part', 'hour', $event.target.value)" />
-                </label>
-                <i>:</i>
-                <label>
-                  <span>分</span>
-                  <input :value="timeParts.minute" inputmode="numeric" maxlength="2" placeholder="59" @input="emit('update-time-part', 'minute', $event.target.value)" />
-                </label>
-              </div>
+              <DueWheelPicker :parts="{ ...dateParts, ...timeParts }" @change="emit('due-change', $event)" />
             </div>
           </Transition>
         </section>

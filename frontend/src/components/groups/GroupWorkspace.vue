@@ -81,6 +81,7 @@ const props = defineProps({
     type: String,
     default: ''
   },
+  sentInvitation: { type: Object, default: null },
   memberRolePendingUserId: {
     type: [String, Number],
     default: null
@@ -111,7 +112,8 @@ const emit = defineEmits([
   'close-invite',
   'submit-invite',
   'clear-invitation-feedback',
-  'update-role'
+  'update-role',
+  'cancel-invitation'
 ])
 const invitationAccount = defineModel('invitationAccount', { type: String, default: '' })
 const invitePanelRef = ref(null)
@@ -153,7 +155,7 @@ function selectWorkspaceSection(section) {
     emit('close-invite')
   }
 
-  if (section === 'members') {
+  if (section === 'members' || section === 'management') {
     emit('close-task')
   }
 }
@@ -226,7 +228,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
     </span>
     <span>创建于 {{ formatGroupDate(group.createdAt) }}</span>
     <button
-      v-if="group.currentUserRole !== 'OWNER'"
+      v-if="group.currentUserRole !== 'OWNER' && group.status !== 'ARCHIVED'"
       class="group-leave-trigger"
       type="button"
       @click="emit('leave')"
@@ -240,6 +242,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
     <span>{{ detailError }}</span>
     <button type="button" @click="emit('retry')">重试</button>
   </div>
+
+  <p v-if="group.status === 'ARCHIVED'" class="archive-readonly-banner"><ShieldCheck :size="15" />工作组已于 {{ formatGroupDate(group.archivedAt) }} 解散归档，当前仅可查看历史数据。</p>
 
   <div v-if="isLoading" class="group-workspace group-workspace-loading" aria-label="正在加载工作组">
     <div class="group-profile-skeleton"><span></span><i></i><i></i></div>
@@ -290,6 +294,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
         <span>成员管理</span>
         <b>{{ members.length }}</b>
       </button>
+      <button v-if="canInvite" type="button" role="tab" :class="{ active: activeWorkspaceSection === 'management' }" :aria-selected="activeWorkspaceSection === 'management'" @click="selectWorkspaceSection('management')"><ShieldCheck :size="16" /><span>协作管理</span></button>
     </nav>
 
     <Transition name="workspace-view" mode="out-in">
@@ -356,7 +361,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
             </span>
             <span class="group-task-assignee-cell">
               <i>{{ task.assigneeName ? groupInitial(task.assigneeName) : '—' }}</i>
-              <span>{{ task.assigneeName || '未分配' }}</span>
+              <span>{{ task.assigneeName || '未分配' }}{{ task.assigneeLeft ? ' · 已退出' : '' }}</span>
             </span>
             <span class="group-task-status-cell" :class="`status-${task.status}`">
               <Check v-if="task.status === 'DONE'" :size="12" />
@@ -419,7 +424,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
         </section>
       </div>
 
-      <section v-else id="group-members-panel" key="members" role="tabpanel" class="group-members-section group-workspace-view">
+      <section v-else-if="activeWorkspaceSection === 'members'" id="group-members-panel" key="members" role="tabpanel" class="group-members-section group-workspace-view">
       <header class="group-section-header">
         <div class="group-members-heading-copy">
           <span>成员</span>
@@ -476,6 +481,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
                   <Check :size="14" />
                   <span>{{ invitationMessage }}</span>
                 </p>
+                <button v-if="sentInvitation" class="cancel-sent-invitation" type="button" :disabled="isInviteSubmitting" @click="emit('cancel-invitation')">撤销这条邀请</button>
               </form>
             </Transition>
           </div>
@@ -493,9 +499,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
           <span class="group-member-avatar">{{ groupInitial(member.username) }}</span>
           <div>
             <strong>{{ member.username }}</strong>
-            <small>{{ String(member.userId) === String(group.ownerId) ? '工作组创建者' : '工作组成员' }}</small>
+            <small>{{ String(member.userId) === String(group.creatorId ?? group.ownerId) ? '工作组创建者' : '工作组成员' }}</small>
           </div>
-          <div v-if="group.currentUserRole === 'OWNER' && member.role !== 'OWNER'" class="member-role-control">
+          <div v-if="group.currentUserRole === 'OWNER' && group.status !== 'ARCHIVED' && member.role !== 'OWNER'" class="member-role-control">
             <button
               class="group-member-role editable"
               :class="{ admin: member.role === 'ADMIN', open: String(openRoleMenuUserId) === String(member.userId) }"
@@ -552,6 +558,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
         <span>暂无成员信息</span>
       </div>
       </section>
+      <section v-else key="management" class="group-workspace-view"><slot name="management" /></section>
     </Transition>
   </section>
 </template>

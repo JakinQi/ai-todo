@@ -1,4 +1,6 @@
 <script setup>
+import { useInlineExpansion } from '../../composables/useInlineExpansion'
+import DueWheelPicker from '../common/DueWheelPicker.vue'
 import {
   AlignLeft,
   CalendarDays,
@@ -7,8 +9,8 @@ import {
   Circle,
   Clock3,
   Flag,
-  GripVertical,
   ListChecks,
+  Minimize2,
   Plus,
   RefreshCw,
   X
@@ -60,15 +62,6 @@ defineProps({
     type: Array,
     default: () => []
   },
-  panelWidth: {
-    type: Number,
-    required: true
-  },
-  panelBounds: {
-    type: Object,
-    required: true
-  },
-  resizing: Boolean
 })
 
 const emit = defineEmits([
@@ -82,11 +75,9 @@ const emit = defineEmits([
   'toggle-custom-due',
   'update-date-part',
   'update-time-part',
+  'due-change',
   'add-step',
   'remove-step',
-  'resize-start',
-  'resize-reset',
-  'resize-keydown'
 ])
 
 const title = defineModel('title', { type: String, default: '' })
@@ -94,45 +85,19 @@ const description = defineModel('description', { type: String, default: '' })
 const status = defineModel('status', { type: String, default: 'TODO' })
 const priority = defineModel('priority', { type: String, default: 'MEDIUM' })
 const stepDraft = defineModel('stepDraft', { type: String, default: '' })
+const motion = useInlineExpansion()
 const vFocus = {
   mounted(element) {
-    element.focus()
+    element.focus({ preventScroll: true })
     element.select()
   }
 }
 </script>
 
 <template>
-  <aside v-if="open" class="detail-panel create-panel">
-    <div
-      class="detail-resize-handle"
-      role="separator"
-      aria-label="调整新建任务栏宽度"
-      aria-orientation="vertical"
-      :aria-valuemin="panelBounds.min"
-      :aria-valuemax="panelBounds.max"
-      :aria-valuenow="panelWidth"
-      tabindex="0"
-      title="拖动调整创建栏宽度，双击恢复默认"
-      @pointerdown="emit('resize-start', $event)"
-      @dblclick="emit('resize-reset')"
-      @keydown="emit('resize-keydown', $event)"
-    >
-      <GripVertical :size="15" />
-      <span v-if="resizing">{{ panelWidth }} px</span>
-    </div>
-
+  <Transition :css="false" @enter="motion.enter" @leave="motion.leave" @enter-cancelled="motion.cancel" @leave-cancelled="motion.cancel">
+  <section v-if="open" id="task-create-panel" class="create-panel inline-create-panel" aria-label="创建任务">
     <div class="detail-panel-scroll create-panel-scroll">
-      <header class="detail-header create-panel-header">
-        <div class="detail-heading-copy">
-          <p>创建任务</p>
-          <span>{{ viewLabel }}</span>
-        </div>
-        <button type="button" class="icon-button" aria-label="关闭新建任务" :disabled="submitting" @click="emit('close')">
-          <X :size="18" />
-        </button>
-      </header>
-
       <form class="create-detail-form" @submit.prevent="emit('submit')">
         <label class="create-title-field">
           <span>任务标题</span>
@@ -232,30 +197,7 @@ const vFocus = {
 
           <Transition name="property-reveal">
             <div v-if="customDueOpen" class="due-custom-fields">
-              <div class="date-part-grid create-date-grid" aria-label="新任务截止日期">
-                <label v-for="part in ['year', 'month', 'day']" :key="part">
-                  <span>{{ { year: '年', month: '月', day: '日' }[part] }}</span>
-                  <input
-                    :value="dateParts[part]"
-                    inputmode="numeric"
-                    :maxlength="part === 'year' ? 4 : 2"
-                    :placeholder="{ year: '2026', month: '07', day: '31' }[part]"
-                    @input="emit('update-date-part', part, $event.target.value)"
-                  />
-                </label>
-              </div>
-
-              <div class="time-part-grid create-time-grid" aria-label="新任务截止时间">
-                <label>
-                  <span>时</span>
-                  <input :value="timeParts.hour" inputmode="numeric" maxlength="2" placeholder="23" @input="emit('update-time-part', 'hour', $event.target.value)" />
-                </label>
-                <i>:</i>
-                <label>
-                  <span>分</span>
-                  <input :value="timeParts.minute" inputmode="numeric" maxlength="2" placeholder="59" @input="emit('update-time-part', 'minute', $event.target.value)" />
-                </label>
-              </div>
+              <DueWheelPicker :parts="{ ...dateParts, ...timeParts }" @change="emit('due-change', $event)" />
             </div>
           </Transition>
         </section>
@@ -297,7 +239,7 @@ const vFocus = {
         <p v-if="errorMessage" class="notice error create-panel-error" role="alert">{{ errorMessage }}</p>
 
         <footer class="create-panel-actions">
-          <button type="button" :disabled="submitting" @click="emit('close')">取消</button>
+          <button type="button" @click="emit('close')"><Minimize2 :size="15" />收起草稿</button>
           <button class="primary-button" type="submit" :disabled="submitting || !valid">
             <RefreshCw v-if="submitting" class="spin-icon" :size="16" />
             <Plus v-else :size="17" />
@@ -306,5 +248,6 @@ const vFocus = {
         </footer>
       </form>
     </div>
-  </aside>
+  </section>
+  </Transition>
 </template>

@@ -2,245 +2,200 @@ package com.qijx.aitodo.group.service;
 
 import java.time.LocalDateTime;
 import java.util.List;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.server.ResponseStatusException;
-
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.qijx.aitodo.group.dto.GroupResponse;
-import com.qijx.aitodo.group.dto.InvitationResponse;
-import com.qijx.aitodo.group.entity.TaskGroup;
-import com.qijx.aitodo.group.entity.TaskGroupInvitation;
-import com.qijx.aitodo.group.entity.TaskGroupMember;
-import com.qijx.aitodo.group.mapper.TaskGroupInvitationMapper;
-import com.qijx.aitodo.group.mapper.TaskGroupMapper;
-import com.qijx.aitodo.group.mapper.TaskGroupMemberMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qijx.aitodo.group.dto.*;
+import com.qijx.aitodo.group.entity.*;
+import com.qijx.aitodo.group.mapper.*;
 import com.qijx.aitodo.user.entity.User;
 import com.qijx.aitodo.user.mapper.UserMapper;
 
 @Service
 public class GroupInvitationService {
-    private final TaskGroupMemberMapper taskGroupMemberMapper;
-    private final TaskGroupInvitationMapper taskGroupInvitationMapper;
-    private final TaskGroupMapper taskGroupMapper;
-    private final UserMapper userMapper;
+    private final TaskGroupMemberMapper members;
+    private final TaskGroupInvitationMapper invitations;
+    private final TaskGroupMapper groups;
+    private final UserMapper users;
+    private final GroupAccessService access;
+    private final GroupWorkloadService workload;
+    private final GroupRejoinService rejoin;
+    private final GroupNotificationService notifications;
+    private final ObjectMapper json = new ObjectMapper();
 
-    public GroupInvitationService(
-        TaskGroupMemberMapper taskGroupMemberMapper,
-        UserMapper userMapper,
-        TaskGroupInvitationMapper taskGroupInvitationMapper,
-        TaskGroupMapper taskGroupMapper
-    ){
-        this.taskGroupMemberMapper = taskGroupMemberMapper;
-        this.userMapper = userMapper;
-        this.taskGroupInvitationMapper = taskGroupInvitationMapper;
-        this.taskGroupMapper = taskGroupMapper;
+    public GroupInvitationService(TaskGroupMemberMapper members, TaskGroupInvitationMapper invitations,
+            TaskGroupMapper groups, UserMapper users, GroupAccessService access, GroupWorkloadService workload,
+            GroupRejoinService rejoin, GroupNotificationService notifications) {
+        this.members = members;
+        this.invitations = invitations;
+        this.groups = groups;
+        this.users = users;
+        this.access = access;
+        this.workload = workload;
+        this.rejoin = rejoin;
+        this.notifications = notifications;
     }
 
-    public InvitationResponse createInvitation(Long inviterId, Long groupId, String account){
-        TaskGroup group = taskGroupMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroup>()
-                    .eq(TaskGroup::getId, groupId)
-        );
-
-        if(group == null){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "工作组不存在");
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public InvitationResponse createInvitation(Long inviterId, Long groupId, InvitationCreateRequest request) {
+        TaskGroup group = access.lockActiveGroup(groupId);
+        access.ensureManager(access.requireMember(inviterId, groupId));
+        String account = request.getAccount().trim();
+        User invitee = users.selectOne(new LambdaQueryWrapper<User>()
+            .and(query -> query.eq(User::getUsername, account).or().eq(User::getEmail, account)));
+        if (invitee == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "被邀请用户不存在");
         }
-
-        ensureOwnerOrAdmin(group, inviterId);
-
-        User invitee = findInviteeByAccount(account);
-        User inviter = userMapper.selectOne(
-            new LambdaQueryWrapper<User>()
-                    .eq(User::getId, inviterId)
-        );
-
-        if(!"ACTIVE".equals(invitee.getStatus())){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "被邀请用户被禁用");
+        if (!"ACTIVE".equals(invitee.getStatus()) || invitee.getId().equals(inviterId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能邀请自己或被禁用的用户");
         }
-
-        if(invitee.getId().equals(inviterId)){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能邀请自己进入自己的工作组");
+        TaskGroupMember former = access.findMembership(invitee.getId(), groupId);
+        if (former != null && "ACTIVE".equals(former.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "被邀请用户已是当前成员");
         }
-
-        ensureNotMember(groupId, invitee.getId());
-
-        ensureNoPendingInvitation(groupId, invitee.getId());
-
+        if (invitations.selectCount(new LambdaQueryWrapper<TaskGroupInvitation>()
+            .eq(TaskGroupInvitation::getGroupId, groupId).eq(TaskGroupInvitation::getInviteeId, invitee.getId())
+            .eq(TaskGroupInvitation::getStatus, "PENDING")) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已有待处理邀请");
+        }
         TaskGroupInvitation invitation = new TaskGroupInvitation();
-
-        LocalDateTime now = LocalDateTime.now();
-
+        if (former != null) {
+            GroupRecoveryRequest selection = new GroupRecoveryRequest(request.getRecoverySnapshot(),
+                request.getRestoreTaskIds(), request.getRestoreStepIds());
+            workload.validateSelection(workload.find(groupId, invitee.getId()), selection);
+            invitation.setRecoverySnapshot(selection.snapshot());
+            invitation.setInviteeMembershipVersion(former.getMembershipVersion());
+            try {
+                invitation.setRecoveryTaskIds(json.writeValueAsString(selection.restoreTaskIds()));
+                invitation.setRecoveryStepIds(json.writeValueAsString(selection.restoreStepIds()));
+            } catch (JsonProcessingException exception) {
+                throw new IllegalStateException(exception);
+            }
+        }
         invitation.setGroupId(groupId);
         invitation.setInviterId(inviterId);
         invitation.setInviteeId(invitee.getId());
         invitation.setStatus("PENDING");
-        invitation.setCreatedAt(now);
-
-        int insertedRows = taskGroupInvitationMapper.insert(invitation);
-
-        if(insertedRows != 1){
-            throw new IllegalStateException("创建小组邀请失败");
-        }
-
-        InvitationResponse response = toResponse(invitation, group, inviter, invitee);
-
-        return response;
-    }
-
-    public List<InvitationResponse> listPendingInvitations(Long inviteeId){
-        return taskGroupInvitationMapper.selectPendingInvitationResponse(inviteeId);
-    }
-
-    @Transactional
-    public GroupResponse acceptInvitation(Long userId, Long invitationId){
-        TaskGroupInvitation invitation = taskGroupInvitationMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroupInvitation>()
-                    .eq(TaskGroupInvitation::getId, invitationId)
-                    .eq(TaskGroupInvitation::getInviteeId, userId)
-                    .eq(TaskGroupInvitation::getStatus, "PENDING")
-        );
-
-        if(invitation == null){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该邀请不存在");
-        }
-
-        TaskGroup group = taskGroupMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroup>()
-                    .eq(TaskGroup::getId, invitation.getGroupId())
-        );
-
-        if(group == null){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该工作组不存在");
-        }
-
-        Long membershipCount = taskGroupMemberMapper.selectCount(
-            new LambdaQueryWrapper<TaskGroupMember>()
-                    .eq(TaskGroupMember::getUserId, userId)
-                    .eq(TaskGroupMember::getGroupId, group.getId())
-        );
-
-        if(membershipCount > 0){
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "你已在该工作组中");
-        }
-
-        int updated = taskGroupInvitationMapper.acceptInvitation(invitationId, userId);
-
-        if(updated != 1){
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该邀请已被处理");
-        }
-
-        TaskGroupMember member = new TaskGroupMember();
-
-        LocalDateTime now = LocalDateTime.now();
-
-        member.setGroupId(group.getId());
-        member.setJoinedAt(now);
-        member.setRole("MEMBER");
-        member.setUserId(userId);
-
-        int insertedRows = taskGroupMemberMapper.insert(member);
-
-        if(insertedRows != 1){
-            throw new IllegalStateException("加入工作组失败");
-        }
-
-        GroupResponse response = taskGroupMapper.selectGroupResponseByIdAndMemberUserId(group.getId(), userId);
-
-        if(response == null){
-            throw new IllegalStateException("读取加入后的工作组失败");
-        }
-
-        return response;
-    }
-
-    public void rejectInvitation(Long userId, Long invitationId){
-        int updatedRows = taskGroupInvitationMapper.rejectInvitation(invitationId, userId);
-
-        if(updatedRows != 1){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "待处理邀请不存在");
-        }
-    }
-
-    private User findInviteeByAccount(String account){
-        String normalizedAccount = account.trim();
-
-        User invitee = userMapper.selectOne(
-            new LambdaQueryWrapper<User>()
-                    .eq(User::getUsername, normalizedAccount)
-                    .or()
-                    .eq(User::getEmail, normalizedAccount)
-        );
-
-        if(invitee == null){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "被邀请人不存在");
-        }
-
-        return invitee;
-    }
-
-    private void ensureNotMember(Long groupId, Long inviteeId){
-        TaskGroupMember inviteeMember = taskGroupMemberMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroupMember>()
-                    .eq(TaskGroupMember::getGroupId, groupId)
-                    .eq(TaskGroupMember::getUserId, inviteeId)
-        );
-
-        if(inviteeMember != null){
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "被邀请人已经在当前工作组内");
-        }
-    }
-
-    private void ensureNoPendingInvitation(Long groupId, Long inviteeId){
-        Long pendingCount = taskGroupInvitationMapper.selectCount(
-            new LambdaQueryWrapper<TaskGroupInvitation>()
-                    .eq(TaskGroupInvitation::getGroupId, groupId)
-                    .eq(TaskGroupInvitation::getInviteeId, inviteeId)
-                    .eq(TaskGroupInvitation::getStatus, "PENDING")
-        );
-
-        if(pendingCount > 0){
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "已向该成员发送过邀请");
-        }
-    }
-
-    private InvitationResponse toResponse(
-        TaskGroupInvitation invitation,
-        TaskGroup group,
-        User inviter,
-        User invitee
-    ){
+        invitation.setCreatedAt(LocalDateTime.now());
+        requireChanged(invitations.insert(invitation));
+        notifications.send(invitee.getId(), groupId, "GROUP_INVITATION", invitation.getId(),
+            "收到工作组邀请：" + group.getName(), java.util.Map.of("invitationId", invitation.getId()));
         InvitationResponse response = new InvitationResponse();
-
         response.setId(invitation.getId());
-        response.setGroupId(invitation.getGroupId());
+        response.setGroupId(groupId);
         response.setGroupName(group.getName());
-        response.setInviterId(invitation.getInviterId());
-        response.setInviterName(inviter.getUsername());
-        response.setInviteeId(invitation.getInviteeId());
+        response.setInviterId(inviterId);
+        response.setInviterName(users.selectById(inviterId).getUsername());
+        response.setInviteeId(invitee.getId());
         response.setInviteeName(invitee.getUsername());
-        response.setStatus(invitation.getStatus());
+        response.setStatus("PENDING");
         response.setCreatedAt(invitation.getCreatedAt());
-        response.setHandledAt(invitation.getHandledAt());
-
         return response;
     }
 
-    private void ensureOwnerOrAdmin(TaskGroup group, Long operatorId){
-        TaskGroupMember membership = taskGroupMemberMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroupMember>()
-                    .eq(TaskGroupMember::getGroupId, group.getId())
-                    .eq(TaskGroupMember::getUserId, operatorId)
-        );
+    public List<InvitationResponse> listPendingInvitations(Long inviteeId) {
+        return invitations.selectPendingInvitationResponse(inviteeId);
+    }
 
-        if(membership == null){
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "成员关系不存在");
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void cancelInvitation(Long operatorId, Long groupId, Long invitationId) {
+        access.lockActiveGroup(groupId);
+        access.ensureManager(access.requireMember(operatorId, groupId));
+        TaskGroupInvitation invitation = invitations.selectOne(new LambdaQueryWrapper<TaskGroupInvitation>()
+            .eq(TaskGroupInvitation::getId, invitationId).eq(TaskGroupInvitation::getGroupId, groupId));
+        if (invitation == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "邀请不存在");
         }
+        requirePending(invitation);
+        invitation.setStatus("CANCELLED");
+        invitation.setHandledAt(LocalDateTime.now());
+        requireChanged(invitations.updateById(invitation));
+    }
 
-        if(!"ADMIN".equals(membership.getRole()) && !"OWNER".equals(membership.getRole())){
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只有管理员或负责人可以进行该操作");
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GroupResponse acceptInvitation(Long userId, Long invitationId) {
+        TaskGroupInvitation invitation = ownedInvitation(userId, invitationId);
+        access.lockActiveGroup(invitation.getGroupId());
+        invitation = ownedInvitation(userId, invitationId);
+        requirePending(invitation);
+        access.ensureManager(access.requireMember(invitation.getInviterId(), invitation.getGroupId()));
+        TaskGroupMember member = access.findMembership(userId, invitation.getGroupId());
+        if (member != null) {
+            if ("ACTIVE".equals(member.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "你已是当前成员");
+            }
+            if (!member.getMembershipVersion().equals(invitation.getInviteeMembershipVersion())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "成员关系已变化，请重新邀请");
+            }
+            rejoin.activateFormerMember(userId, invitation.getGroupId(), readSelection(invitation));
+        } else {
+            member = new TaskGroupMember();
+            member.setGroupId(invitation.getGroupId());
+            member.setUserId(userId);
+            member.setRole("MEMBER");
+            member.setStatus("ACTIVE");
+            member.setMembershipVersion(1L);
+            member.setJoinedAt(LocalDateTime.now());
+            requireChanged(members.insert(member));
+        }
+        invitation.setStatus("ACCEPTED");
+        invitation.setHandledAt(LocalDateTime.now());
+        requireChanged(invitations.updateById(invitation));
+        notifications.send(invitation.getInviterId(), invitation.getGroupId(), "INVITATION_ACCEPTED", invitationId,
+            "工作组邀请已被接受", java.util.Map.of("userId", userId));
+        return groups.selectGroupResponseByIdAndMemberUserId(invitation.getGroupId(), userId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void rejectInvitation(Long userId, Long invitationId) {
+        TaskGroupInvitation invitation = ownedInvitation(userId, invitationId);
+        access.lockActiveGroup(invitation.getGroupId());
+        invitation = ownedInvitation(userId, invitationId);
+        requirePending(invitation);
+        invitation.setStatus("REJECTED");
+        invitation.setHandledAt(LocalDateTime.now());
+        requireChanged(invitations.updateById(invitation));
+        notifications.send(invitation.getInviterId(), invitation.getGroupId(), "INVITATION_REJECTED", invitationId,
+            "工作组邀请已被拒绝", java.util.Map.of("userId", userId));
+    }
+
+    private GroupRecoveryRequest readSelection(TaskGroupInvitation invitation) {
+        try {
+            if (invitation.getRecoverySnapshot() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "历史成员邀请需重新确认恢复项");
+            }
+            List<Long> taskIds = json.readValue(invitation.getRecoveryTaskIds(), new TypeReference<List<Long>>() {});
+            List<Long> stepIds = json.readValue(invitation.getRecoveryStepIds(), new TypeReference<List<Long>>() {});
+            return new GroupRecoveryRequest(invitation.getRecoverySnapshot(), taskIds, stepIds);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("读取邀请恢复项失败", exception);
+        }
+    }
+
+    private TaskGroupInvitation ownedInvitation(Long userId, Long invitationId) {
+        TaskGroupInvitation invitation = invitations.selectOne(new LambdaQueryWrapper<TaskGroupInvitation>()
+            .eq(TaskGroupInvitation::getId, invitationId).eq(TaskGroupInvitation::getInviteeId, userId));
+        if (invitation == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "邀请不存在");
+        }
+        return invitation;
+    }
+
+    private void requirePending(TaskGroupInvitation invitation) {
+        if (!"PENDING".equals(invitation.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "邀请已处理");
+        }
+    }
+
+    private void requireChanged(int rows) {
+        if (rows != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "邀请状态已变化");
         }
     }
 }

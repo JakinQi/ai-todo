@@ -22,6 +22,14 @@ public class TaskGroupInvitation {
 
     private String status;
 
+    private String recoverySnapshot;
+
+    private String recoveryTaskIds;
+
+    private String recoveryStepIds;
+
+    private Long inviteeMembershipVersion;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime handledAt;

@@ -19,6 +19,11 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
                 creator.username AS creatorName,
                 task.assignee_id AS assigneeId,
                 assignee.username AS assigneeName,
+                (task.assignee_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM task_group_members membership
+                    WHERE membership.group_id = task.group_id
+                        AND membership.user_id = task.assignee_id AND membership.status = 'ACTIVE'
+                )) AS assigneeLeft,
                 task.title,
                 task.description,
                 task.status,
@@ -32,7 +37,7 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
             LEFT JOIN users assignee
                 ON assignee.id = task.assignee_id
             WHERE task.group_id = #{groupId}
-            ORDER BY task.created_at DESC
+            ORDER BY task.created_at DESC, task.id DESC
             """)
     Page<GroupTaskResponse> selectGroupTaskPage(
         Page<GroupTaskResponse> page,
@@ -47,6 +52,11 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
                 creator.username AS creatorName,
                 task.assignee_id AS assigneeId,
                 assignee.username AS assigneeName,
+                (task.assignee_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM task_group_members membership
+                    WHERE membership.group_id = task.group_id
+                        AND membership.user_id = task.assignee_id AND membership.status = 'ACTIVE'
+                )) AS assigneeLeft,
                 task.title,
                 task.description,
                 task.status,

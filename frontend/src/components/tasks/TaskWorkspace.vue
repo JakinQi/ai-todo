@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { useAnchoredPopover } from '../../composables/useAnchoredPopover'
 import VueDraggable from 'vuedraggable'
 import {
   Bell,
@@ -14,11 +15,9 @@ import {
   ListChecks,
   ListTodo,
   Menu,
-  Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
-  WandSparkles,
   X
 } from '@lucide/vue'
 import { formatDueAt } from '../../utils/dateTime'
@@ -101,8 +100,6 @@ const emit = defineEmits([
   'clear-filters',
   'set-status',
   'set-priority',
-  'open-ai',
-  'create-task',
   'retry',
   'drag-start',
   'drag-end',
@@ -119,15 +116,19 @@ const reminderOpen = defineModel('reminderOpen', { type: Boolean, default: false
 const completedGroupOpen = defineModel('completedGroupOpen', { type: Boolean, default: true })
 const filterMenuRef = ref(null)
 const reminderMenuRef = ref(null)
+const filterPanelRef = ref(null)
+const reminderPanelRef = ref(null)
+const filterStyle = useAnchoredPopover(filterOpen, filterMenuRef)
+const reminderStyle = useAnchoredPopover(reminderOpen, reminderMenuRef, 330)
 
 defineExpose({
-  isInsideFilter: (target) => Boolean(filterMenuRef.value?.contains(target)),
-  isInsideReminder: (target) => Boolean(reminderMenuRef.value?.contains(target))
+  isInsideFilter: (target) => Boolean(filterMenuRef.value?.contains(target) || filterPanelRef.value?.contains(target)),
+  isInsideReminder: (target) => Boolean(reminderMenuRef.value?.contains(target) || reminderPanelRef.value?.contains(target))
 })
 </script>
 
 <template>
-  <header class="board-header">
+  <header class="board-header personal-board-header">
     <div class="board-title">
       <button class="mobile-menu-button" type="button" aria-label="打开导航" @click="emit('open-sidebar')">
         <Menu :size="20" />
@@ -151,6 +152,7 @@ defineExpose({
           class="tool-button reminder-trigger"
           type="button"
           aria-label="查看即将到期任务"
+          :aria-expanded="reminderOpen"
           @click="reminderOpen = !reminderOpen; filterOpen = false"
         >
           <Bell :size="17" />
@@ -158,35 +160,41 @@ defineExpose({
           <b v-if="reminders.length">{{ reminders.length }}</b>
         </button>
 
-        <div v-if="reminderOpen" class="reminder-popover">
-          <div class="reminder-heading">
-            <div>
-              <span>即将到期</span>
-              <strong>未来 60 分钟</strong>
+        <Teleport to="body">
+        <Transition name="glass-popover">
+          <div v-if="reminderOpen" ref="reminderPanelRef" class="reminder-popover workspace-popover" :style="reminderStyle" role="region" aria-label="即将到期任务">
+            <div class="reminder-heading">
+              <div>
+                <span>即将到期</span>
+                <strong>未来 60 分钟</strong>
+              </div>
+              <Bell :size="17" />
             </div>
-            <Bell :size="17" />
+
+            <button
+              v-for="reminder in reminders"
+              :key="reminder.id"
+              class="reminder-item"
+              type="button"
+              @click="emit('open-task', reminder)"
+            >
+              <span>{{ reminder.title }}</span>
+              <time>{{ formatDueAt(reminder.dueAt) }}</time>
+            </button>
+
+            <p v-if="!reminders.length" class="reminder-empty">这段时间很从容，没有临近截止的任务。</p>
           </div>
-
-          <button
-            v-for="reminder in reminders"
-            :key="reminder.id"
-            class="reminder-item"
-            type="button"
-            @click="emit('open-task', reminder)"
-          >
-            <span>{{ reminder.title }}</span>
-            <time>{{ formatDueAt(reminder.dueAt) }}</time>
-          </button>
-
-          <p v-if="!reminders.length" class="reminder-empty">这段时间很从容，没有临近截止的任务。</p>
-        </div>
+        </Transition>
+        </Teleport>
       </div>
 
       <div ref="filterMenuRef" class="filter-menu">
         <button
           class="tool-button"
           type="button"
+          aria-label="筛选任务"
           :class="{ active: filterOpen }"
+          :aria-expanded="filterOpen"
           @click="filterOpen = !filterOpen; reminderOpen = false"
         >
           <SlidersHorizontal :size="17" />
@@ -194,58 +202,52 @@ defineExpose({
           <b v-if="hasListFilters">{{ Number(Boolean(filters.status)) + Number(Boolean(filters.priority)) }}</b>
         </button>
 
-        <div v-if="filterOpen" class="filter-popover">
-          <div class="filter-popover-heading">
-            <strong>筛选任务</strong>
-            <button v-if="hasServerQuery" type="button" @click="emit('clear-filters')">清除</button>
-          </div>
+        <Teleport to="body">
+        <Transition name="glass-popover">
+          <div v-if="filterOpen" ref="filterPanelRef" class="filter-popover workspace-popover" :style="filterStyle" role="region" aria-label="任务筛选条件">
+            <div class="filter-popover-heading">
+              <strong>筛选任务</strong>
+              <button v-if="hasServerQuery" type="button" @click="emit('clear-filters')">清除</button>
+              <button type="button" class="popover-close" aria-label="关闭筛选" @click="filterOpen = false"><X :size="16" /></button>
+            </div>
 
-          <div class="filter-section">
-            <span>状态</span>
-            <div class="filter-group">
-              <button type="button" :class="{ active: !filters.status }" @click="emit('set-status', '')">全部</button>
-              <button
-                v-for="option in statusOptions"
-                :key="option.value"
-                type="button"
-                :class="{ active: filters.status === option.value }"
-                @click="emit('set-status', option.value)"
-              >
-                {{ option.label }}
-              </button>
+            <div class="filter-section">
+              <span>状态</span>
+              <div class="filter-group">
+                <button type="button" :class="{ active: !filters.status }" @click="emit('set-status', '')">全部</button>
+                <button
+                  v-for="option in statusOptions"
+                  :key="option.value"
+                  type="button"
+                  :class="{ active: filters.status === option.value }"
+                  @click="emit('set-status', option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="filter-section priority-filter-section">
+              <span>优先级</span>
+              <div class="filter-group">
+                <button type="button" :class="{ active: !filters.priority }" @click="emit('set-priority', '')">全部</button>
+                <button
+                  v-for="option in priorityOptions"
+                  :key="option.value"
+                  type="button"
+                  :class="{ active: filters.priority === option.value }"
+                  @click="emit('set-priority', option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
             </div>
           </div>
-
-          <div class="filter-section priority-filter-section">
-            <span>优先级</span>
-            <div class="filter-group">
-              <button type="button" :class="{ active: !filters.priority }" @click="emit('set-priority', '')">全部</button>
-              <button
-                v-for="option in priorityOptions"
-                :key="option.value"
-                type="button"
-                :class="{ active: filters.priority === option.value }"
-                @click="emit('set-priority', option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-          </div>
-        </div>
+        </Transition>
+        </Teleport>
       </div>
     </div>
 
-    <div class="board-primary-actions">
-      <button class="tool-button ai-trigger" type="button" @click="emit('open-ai')">
-        <WandSparkles :size="17" />
-        <span>AI 规划</span>
-      </button>
-
-      <button class="primary-button create-trigger" type="button" @click="emit('create-task')">
-        <Plus :size="17" />
-        <span>新建任务</span>
-      </button>
-    </div>
   </header>
 
   <div class="board-summary" aria-label="任务概览">
@@ -254,6 +256,8 @@ defineExpose({
     <span><b>{{ stats.dueToday }}</b> 今天截止</span>
     <span v-if="stats.overdue" class="summary-overdue"><b>{{ stats.overdue }}</b> 已逾期</span>
   </div>
+
+  <slot name="modules" />
 
   <div v-if="errorMessage" class="notice error list-error" role="alert">
     <span>{{ errorMessage }}</span>

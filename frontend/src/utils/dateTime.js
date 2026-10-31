@@ -44,6 +44,15 @@ export function formatTaskDateTime(value) {
 }
 
 export function formatDueAt(value) {
+  const date = parseLocalDateTime(value)
+  if (date && date.getHours() === 23 && date.getMinutes() === 59) {
+    const today = new Date()
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
+    const key = toLocalDateKey(date)
+    if (key === toLocalDateKey(today)) return '今天结束'
+    if (key === toLocalDateKey(tomorrow)) return '明天结束'
+    return `${date.toLocaleDateString('zh-CN', { ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}), month: 'long', day: 'numeric' })}结束`
+  }
   return value ? formatTaskDateTime(value) : '未安排'
 }
 
@@ -80,7 +89,7 @@ export function formatDateLabel(value) {
 }
 
 export function formatTimeLabel(value) {
-  return value || '默认 23:59'
+  return !value || value === END_OF_DAY_TIME ? '当天结束' : value
 }
 
 export function formatShortDate(date) {

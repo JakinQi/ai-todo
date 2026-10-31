@@ -42,6 +42,7 @@ public interface TaskGroupInvitationMapper extends BaseMapper<TaskGroupInvitatio
 
             WHERE i.invitee_id = #{inviteeId}
                 AND i.status = 'PENDING'
+                AND g.status = 'ACTIVE'
 
             ORDER BY i.created_at DESC
             """)

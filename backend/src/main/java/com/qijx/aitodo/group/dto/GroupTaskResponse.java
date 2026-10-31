@@ -18,6 +18,8 @@ public class GroupTaskResponse {
 
     private String assigneeName;
 
+    private boolean assigneeLeft;
+
     private String title;
 
     private String description;

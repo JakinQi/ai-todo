@@ -1,5 +1,6 @@
 <script setup>
 import {
+  Bell,
   Crown,
   FolderPlus,
   Inbox,
@@ -43,7 +44,8 @@ defineProps({
   pendingInvitationCount: {
     type: Number,
     default: 0
-  }
+  },
+  collaborationUnread: { type: Number, default: 0 }
 })
 
 const emit = defineEmits([
@@ -53,7 +55,8 @@ const emit = defineEmits([
   'open-invitations',
   'create-group',
   'retry-groups',
-  'logout'
+  'logout',
+  'open-collaboration'
 ])
 </script>
 
@@ -161,6 +164,7 @@ const emit = defineEmits([
     </div>
 
     <div class="sidebar-footer">
+      <button class="ghost-button" type="button" title="协作动态与工作组历史" @click="emit('open-collaboration')"><Bell :size="17" /><span>协作动态</span><b v-if="collaborationUnread" class="collaboration-unread">{{ collaborationUnread > 99 ? '99+' : collaborationUnread }}</b></button>
       <button class="ghost-button" type="button" @click="emit('logout')">
         <LogOut :size="17" />
         <span>退出登录</span>

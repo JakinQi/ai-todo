@@ -75,9 +75,7 @@ public class GroupController {
         @PathVariable Long groupId,
         @Valid @RequestBody InvitationCreateRequest request
     ){
-        String account = request.getAccount();
-
-        return groupInvitationService.createInvitation(userId, groupId, account);
+        return groupInvitationService.createInvitation(userId, groupId, request);
     }
 
     @DeleteMapping("/{groupId}/members/me")
@@ -89,12 +87,19 @@ public class GroupController {
         groupService.leaveGroup(userId, groupId);
     }
 
+    @DeleteMapping("/{groupId}/invitations/{invitationId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void cancelInvitation(@AuthenticationPrincipal Long userId, @PathVariable Long groupId,
+                                 @PathVariable Long invitationId) {
+        groupInvitationService.cancelInvitation(userId, groupId, invitationId);
+    }
+
     @PatchMapping("/{groupId}/members/{memberUserId}/role")
     public GroupMemberResponse updateMemberRole(
         @AuthenticationPrincipal Long userId,
         @PathVariable Long groupId,
         @PathVariable Long memberUserId,
-        @RequestBody GroupMemberRoleUpdateRequest request
+        @Valid @RequestBody GroupMemberRoleUpdateRequest request
     ){
         return groupService.updateMemberRole(userId, groupId, memberUserId, request);
     }

@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -30,16 +32,21 @@ public class GroupTaskService {
     private final TaskGroupMapper taskGroupMapper;
     private final TaskGroupMemberMapper taskGroupMemberMapper;
     private final UserMapper userMapper;
+    private final GroupAccessService access;
 
-    public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper, TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper){
+    public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper,
+                            TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper,
+                            GroupAccessService access){
         this.groupTaskMapper = groupTaskMapper;
         this.taskGroupMapper = taskGroupMapper;
         this.taskGroupMemberMapper = taskGroupMemberMapper;
         this.userMapper = userMapper;
+        this.access = access;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse createGroupTask(Long creatorId, Long groupId, GroupTaskCreateRequest request){
-        TaskGroup group = taskGroupMapper.selectById(groupId);
+        TaskGroup group = access.lockActiveGroup(groupId);
 
         if(group == null){
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该工作组不存在");
@@ -49,6 +56,7 @@ public class GroupTaskService {
             new LambdaQueryWrapper<TaskGroupMember>()
                     .eq(TaskGroupMember::getGroupId, groupId)
                     .eq(TaskGroupMember::getUserId, creatorId)
+                    .eq(TaskGroupMember::getStatus, "ACTIVE")
         );
 
         if(creatorMembership == null){
@@ -64,6 +72,7 @@ public class GroupTaskService {
             new LambdaQueryWrapper<TaskGroupMember>()
                     .eq(TaskGroupMember::getGroupId, groupId)
                     .eq(TaskGroupMember::getUserId, request.getAssigneeId())
+                    .eq(TaskGroupMember::getStatus, "ACTIVE")
             );
 
             if(assigneeMembership == null){
@@ -104,7 +113,7 @@ public class GroupTaskService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "查询页大小不能小于1或者大于50");
         }
 
-        findGroupMember(userId, groupId);
+        access.requireReadable(userId, groupId);
 
         Page<GroupTaskResponse> pageRequest = new Page<>(page, size);
 
@@ -122,7 +131,7 @@ public class GroupTaskService {
     }
 
     public GroupTaskResponse getGroupTaskDetail(Long userId, Long groupId, Long taskId){
-        findGroupMember(userId, groupId);
+        access.requireReadable(userId, groupId);
 
         GroupTaskResponse response = groupTaskMapper.selectGroupTaskDetail(groupId, taskId);
 
@@ -133,7 +142,9 @@ public class GroupTaskService {
         return response;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse updateGroupTask(Long userId, Long groupId, Long taskId, GroupTaskUpdateRequest request){
+        access.lockActiveGroup(groupId);
         TaskGroupMember membership = findGroupMember(userId, groupId);
 
         ensureAdminOrOwner(membership);
@@ -177,7 +188,9 @@ public class GroupTaskService {
         return toResponse(task);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteGroupTask(Long operatorId, Long groupId, Long taskId){
+        access.lockActiveGroup(groupId);
         TaskGroupMember membership = findGroupMember(operatorId, groupId);
 
         ensureAdminOrOwner(membership);
@@ -191,7 +204,9 @@ public class GroupTaskService {
         }
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse updateGroupTaskStatus(Long operatorId, Long groupId, Long taskId, GroupTaskStatusUpdateRequest request){
+        access.lockActiveGroup(groupId);
         TaskGroupMember membership = findGroupMember(operatorId, groupId);
 
         GroupTask task = findGroupTask(groupId, taskId);
@@ -214,7 +229,9 @@ public class GroupTaskService {
         return toResponse(task);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse updateGroupTaskAssignee(Long operatorId, Long groupId, Long taskId, GroupTaskAssigneeUpdateRequest request){
+        access.lockActiveGroup(groupId);
         TaskGroupMember operatorMembership = findGroupMember(operatorId, groupId);
 
         ensureAdminOrOwner(operatorMembership);
@@ -226,6 +243,7 @@ public class GroupTaskService {
         int updatedRows;
 
         if(request.getAssigneeId() != null){
+            access.validateAssignee(groupId, request.getAssigneeId());
             TaskGroupMember assigneeMembership = findGroupMember(request.getAssigneeId(), groupId);
 
             task.setAssigneeId(assigneeMembership.getUserId());
@@ -282,17 +300,7 @@ public class GroupTaskService {
     }
 
     private TaskGroupMember findGroupMember(Long userId, Long groupId){
-        TaskGroupMember membership = taskGroupMemberMapper.selectOne(
-            new LambdaQueryWrapper<TaskGroupMember>()
-                    .eq(TaskGroupMember::getUserId, userId)
-                    .eq(TaskGroupMember::getGroupId, groupId)
-        );
-
-        if(membership == null){
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该用户不属于当前小组");
-        }
-
-        return membership;
+        return access.requireMember(userId, groupId);
     }
 
     private GroupTask findGroupTask(Long groupId, Long taskId){
@@ -353,6 +361,8 @@ public class GroupTaskService {
             }
 
             response.setAssigneeName(assignee.getUsername());
+            TaskGroupMember assignedMember = access.findMembership(task.getAssigneeId(), task.getGroupId());
+            response.setAssigneeLeft(assignedMember == null || !"ACTIVE".equals(assignedMember.getStatus()));
         }
 
         return response;

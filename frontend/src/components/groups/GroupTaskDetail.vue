@@ -1,4 +1,5 @@
 <script setup>
+import DueWheelPicker from '../common/DueWheelPicker.vue'
 import {
   AlignLeft,
   CalendarDays,
@@ -18,7 +19,7 @@ import {
   UserRoundX,
   X
 } from '@lucide/vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import {
   END_OF_DAY_TIME,
   formatDueAt,
@@ -31,6 +32,7 @@ import {
 } from '../../utils/dateTime'
 import { groupInitial, groupRoleLabel } from '../../utils/groups'
 import { priorityText, statusText } from '../../utils/tasks'
+const GroupTaskSteps = defineAsyncComponent(() => import('./GroupTaskSteps.vue'))
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -38,6 +40,9 @@ const props = defineProps({
   members: { type: Array, default: () => [] },
   canManage: Boolean,
   canUpdateStatus: Boolean,
+  groupId: { required: true },
+  userId: { required: true },
+  readonly: Boolean,
   loading: Boolean,
   saving: Boolean,
   statusSaving: Boolean,
@@ -269,6 +274,8 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
           </div>
         </header>
 
+        <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" />
+
         <div class="property-stack group-task-property-stack">
           <section class="property-item status-item" :class="{ expanded: expandedSection === 'status', readonly: !canUpdateStatus }">
             <button class="property-trigger" type="button" @click="toggleSection('status', canUpdateStatus)">
@@ -304,7 +311,7 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
           <section class="property-item group-task-assignee-item" :class="{ expanded: expandedSection === 'assignee', readonly: !canManage }">
             <button class="property-trigger" type="button" @click="toggleSection('assignee', canManage)">
               <span class="property-icon group-task-assignee-icon"><UserRoundCheck :size="16" /></span>
-              <span class="property-copy"><small>负责人</small><strong>{{ task.assigneeName || '暂未分配' }}</strong></span>
+              <span class="property-copy"><small>负责人</small><strong>{{ task.assigneeName || '暂未分配' }}{{ task.assigneeLeft ? ' · 已退出' : '' }}</strong></span>
               <RefreshCw v-if="assigneeSaving" class="spin-icon" :size="15" />
               <LockKeyhole v-else-if="!canManage" :size="14" />
               <ChevronDown v-else class="property-chevron" :size="17" />
@@ -406,23 +413,7 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
                   </button>
                 </div>
                 <div class="due-custom-fields group-task-inline-due-fields">
-                  <div class="date-part-grid" aria-label="团队任务截止日期">
-                    <label v-for="part in ['year', 'month', 'day']" :key="part">
-                      <span>{{ { year: '年', month: '月', day: '日' }[part] }}</span>
-                      <input
-                        :value="dueParts[part]"
-                        inputmode="numeric"
-                        :maxlength="part === 'year' ? 4 : 2"
-                        :placeholder="{ year: '2026', month: '08', day: '31' }[part]"
-                        @input="updateDuePart(part, $event.target.value)"
-                      />
-                    </label>
-                  </div>
-                  <div class="time-part-grid" aria-label="团队任务截止时间">
-                    <label><span>时</span><input :value="dueParts.hour" inputmode="numeric" maxlength="2" placeholder="23" @input="updateDuePart('hour', $event.target.value)" /></label>
-                    <i>:</i>
-                    <label><span>分</span><input :value="dueParts.minute" inputmode="numeric" maxlength="2" placeholder="59" @input="updateDuePart('minute', $event.target.value)" /></label>
-                  </div>
+                  <DueWheelPicker :parts="dueParts" @change="Object.assign(dueParts, $event)" />
                 </div>
                 <button class="group-task-reset-due" type="button" @click="resetDueToTask"><History :size="13" /> 恢复原时间</button>
               </div>

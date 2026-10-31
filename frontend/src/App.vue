@@ -1,17 +1,22 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AiAdvisor from './components/ai/AiAdvisor.vue'
 import AuthView from './components/auth/AuthView.vue'
 import ConfirmationDialog from './components/common/ConfirmationDialog.vue'
 import GroupComposer from './components/groups/GroupComposer.vue'
 import GroupTaskComposer from './components/groups/GroupTaskComposer.vue'
 import GroupTaskDetail from './components/groups/GroupTaskDetail.vue'
+import GroupWorkloadDialog from './components/groups/GroupWorkloadDialog.vue'
 import GroupWorkspace from './components/groups/GroupWorkspace.vue'
 import InvitationCenter from './components/groups/InvitationCenter.vue'
 import AppSidebar from './components/layout/AppSidebar.vue'
+import WorkspaceModules from './components/layout/WorkspaceModules.vue'
 import TaskWorkspace from './components/tasks/TaskWorkspace.vue'
 import TaskComposer from './components/tasks/TaskComposer.vue'
+import DueWheelPicker from './components/common/DueWheelPicker.vue'
 import { useResizablePanel } from './composables/useResizablePanel'
+import { useAiHistory } from './composables/useAiHistory'
+import { getDeparturePreview, cancelGroupInvitation } from './services/groupLifecycle'
 import {
   AlignLeft,
   BatteryMedium,
@@ -79,10 +84,9 @@ import { parseAdvice } from './utils/content'
 import {
   END_OF_DAY_TIME,
   formatDateKey,
-  formatDateLabel,
+  formatDueAt,
   formatFullDateTime,
   formatShortDate,
-  formatTimeLabel,
   getNextWeekEndDate,
   parseLocalDateTime,
   resolveDuePartValues,
@@ -94,8 +98,14 @@ import {
 import { groupRoleLabel } from './utils/groups'
 import { priorityText, statusText } from './utils/tasks'
 
+const GroupManagement = defineAsyncComponent(() => import('./components/groups/GroupManagement.vue'))
+const CollaborationCenter = defineAsyncComponent(() => import('./components/groups/CollaborationCenter.vue'))
+
 const authMode = ref('login')
 const user = ref(null)
+const { history: aiHistory, record: recordAiHistory } = useAiHistory(user)
+const aiView = ref('plan')
+const aiActiveEntryId = ref('')
 const tasks = ref([])
 const activeView = ref('all')
 const query = ref('')
@@ -114,6 +124,11 @@ const isAiAdvisorOpen = ref(false)
 const deleteCandidate = ref(null)
 const isLogoutConfirmOpen = ref(false)
 const groupLeaveCandidate = ref(null)
+const groupLeavePreview = ref(null)
+const isCollaborationOpen = ref(false)
+const collaborationRef = ref(null)
+const collaborationUnread = ref(0)
+const sentGroupInvitation = ref(null)
 const memberRoleCandidate = ref(null)
 const groupTaskDeleteCandidate = ref(null)
 const isTaskDeleting = ref(false)
@@ -353,7 +368,7 @@ const groupTaskDueLabel = computed(() => {
     return '未设置截止时间'
   }
 
-  return `${formatDateLabel(due.date)} · ${formatTimeLabel(due.time)}`
+  return formatDueAt(`${due.date}T${due.time}`)
 })
 const hasCreateDueValue = computed(() => Object.values(createDueParts).some(Boolean))
 const createDueLabel = computed(() => {
@@ -367,7 +382,7 @@ const createDueLabel = computed(() => {
     return '未设置截止时间'
   }
 
-  return `${formatDateLabel(due.date)} · ${formatTimeLabel(due.time)}`
+  return formatDueAt(`${due.date}T${due.time}`)
 })
 const editTimeParts = computed(() => ({
   hour: editDueParts.hour,
@@ -385,7 +400,7 @@ const editDueLabel = computed(() => {
     return '未设置'
   }
 
-  return `${formatDateLabel(due.date)} · ${formatTimeLabel(due.time)}`
+  return formatDueAt(`${due.date}T${due.time}`)
 })
 const completedStepCount = computed(() => taskSteps.value.filter((step) => step.completed).length)
 const taskStepSummary = computed(() => {
@@ -425,16 +440,17 @@ const isGroupFormValid = computed(() => {
   return nameLength > 0 && nameLength <= 100 && groupForm.description.length <= 500
 })
 const selectedGroupRole = computed(() => groupRoleLabel(selectedGroup.value?.currentUserRole))
+const isSelectedGroupArchived = computed(() => selectedGroup.value?.status === 'ARCHIVED')
 const canInviteGroupMember = computed(() => (
-  selectedGroup.value?.currentUserRole === 'OWNER' || selectedGroup.value?.currentUserRole === 'ADMIN'
+  !isSelectedGroupArchived.value && (selectedGroup.value?.currentUserRole === 'OWNER' || selectedGroup.value?.currentUserRole === 'ADMIN')
 ))
 const canCreateGroupTask = computed(() => canInviteGroupMember.value)
 const canManageSelectedGroupTask = computed(() => canCreateGroupTask.value)
 const canUpdateSelectedGroupTaskStatus = computed(() => (
-  canManageSelectedGroupTask.value || (
+  !isSelectedGroupArchived.value && (canManageSelectedGroupTask.value || (
     selectedGroupTask.value?.assigneeId != null &&
     String(selectedGroupTask.value.assigneeId) === String(user.value?.id)
-  )
+  ))
 ))
 const isInvitationValid = computed(() => {
   const accountLength = invitationAccount.value.trim().length
@@ -498,18 +514,18 @@ const todayKey = computed(() => toLocalDateKey(new Date()))
 const duePresetOptions = computed(() => [
   {
     value: 'today',
-    label: '今天完成',
-    meta: '今天 · 23:59'
+    label: '今天结束',
+    meta: '当天完成即可'
   },
   {
     value: 'tomorrow',
-    label: '明天完成',
-    meta: '明天 · 23:59'
+    label: '明天结束',
+    meta: '明天完成即可'
   },
   {
     value: 'next-week',
     label: '下周内',
-    meta: `${formatShortDate(getNextWeekEndDate())} · 23:59`
+    meta: `${formatShortDate(getNextWeekEndDate())}结束`
   }
 ])
 const currentViewTaskSnapshot = computed(() => filterTasksForCurrentView(allTasksSnapshot.value))
@@ -521,7 +537,6 @@ const isGroupTaskDeleteConfirmOpen = computed(() => Boolean(groupTaskDeleteCandi
 const isConfirmationDialogOpen = computed(() => (
   Boolean(deleteCandidate.value) ||
   isLogoutConfirmOpen.value ||
-  isGroupLeaveConfirmOpen.value ||
   isMemberRoleConfirmOpen.value ||
   isGroupTaskDeleteConfirmOpen.value
 ))
@@ -712,6 +727,14 @@ watch(aiMessage, () => {
   }
 })
 
+watch(() => user.value?.id, () => {
+  const latest = aiHistory.value[0]
+  aiAdvice.value = latest?.advice || ''
+  aiActiveEntryId.value = latest?.id || ''
+  aiMessage.value = ''
+  aiView.value = 'plan'
+}, { flush: 'sync' })
+
 onMounted(async () => {
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   document.addEventListener('keydown', handleDocumentKeydown)
@@ -753,6 +776,13 @@ function handleDocumentKeydown(event) {
     return
   }
 
+  if (groupLeaveCandidate.value && !isGroupLeaving.value) {
+    groupLeaveCandidate.value = null
+    syncBodyModalState()
+    return
+  }
+  if (isCollaborationOpen.value) { isCollaborationOpen.value = false; syncBodyModalState(); return }
+
   if (isInvitationCenterOpen.value && rejectConfirmationId.value && !isInvitationOperationPending.value) {
     rejectConfirmationId.value = null
     return
@@ -760,6 +790,12 @@ function handleDocumentKeydown(event) {
 
   if (isInvitationCenterOpen.value && !isInvitationOperationPending.value) {
     closeInvitationCenter()
+    return
+  }
+
+  if (isFilterOpen.value || isReminderOpen.value) {
+    isFilterOpen.value = false
+    isReminderOpen.value = false
     return
   }
 
@@ -773,7 +809,7 @@ function handleDocumentKeydown(event) {
     return
   }
 
-  if (isComposerOpen.value && !isTaskSubmitting.value) {
+  if (isComposerOpen.value) {
     closeComposer()
     return
   }
@@ -801,7 +837,7 @@ function handleDocumentKeydown(event) {
 function syncBodyModalState() {
   document.body.classList.toggle(
     'modal-open',
-    isAiAdvisorOpen.value || isConfirmationDialogOpen.value || isInvitationCenterOpen.value
+    isConfirmationDialogOpen.value || isInvitationCenterOpen.value || isCollaborationOpen.value || Boolean(groupLeaveCandidate.value)
   )
 }
 
@@ -912,13 +948,6 @@ async function handleCreateTask() {
 
   if (pendingStepTitle.length > 100) {
     composerError.value = '执行步骤不能超过 100 个字符。'
-    return
-  }
-
-  if (pendingStepTitle && createStepDrafts.value.some((step) => (
-    step.title.toLocaleLowerCase() === pendingStepTitle.toLocaleLowerCase()
-  ))) {
-    composerError.value = '这个执行步骤已经添加过了。'
     return
   }
 
@@ -1385,6 +1414,12 @@ function switchAuthMode(mode) {
 
 function logout() {
   closeAiAdvisor()
+  isComposerOpen.value = false
+  resetTaskForm()
+  isCollaborationOpen.value = false
+  collaborationUnread.value = 0
+  groupLeavePreview.value = null
+  sentGroupInvitation.value = null
   resetGroupInvitation()
   isInvitationCenterOpen.value = false
   pendingInvitations.value = []
@@ -1514,7 +1549,6 @@ async function setListStatus(status) {
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
-  isFilterOpen.value = false
 }
 
 async function setListPriority(priority) {
@@ -1522,7 +1556,6 @@ async function setListPriority(priority) {
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
-  isFilterOpen.value = false
 }
 
 async function clearListFilters() {
@@ -1532,7 +1565,6 @@ async function clearListFilters() {
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
-  isFilterOpen.value = false
 }
 
 async function applyKeywordSearch() {
@@ -1846,9 +1878,6 @@ function resolveEditDueValues() {
 
 async function openTaskDetail(task) {
   const taskId = task.id
-  if (isComposerOpen.value) {
-    closeComposer()
-  }
   selectedTask.value = task
   expandedDetailSection.value = null
   isEditCustomDueOpen.value = false
@@ -2325,36 +2354,17 @@ async function handleSaveAiStepDrafts() {
     return
   }
 
-  const knownTitles = new Set(taskSteps.value.map((step) => step.title.trim().toLocaleLowerCase()))
-  const duplicateIds = new Set()
   const candidates = []
 
   for (const draft of selectedAiStepDrafts.value) {
     const title = draft.title.trim()
-    const normalizedTitle = title.toLocaleLowerCase()
 
     if (!title || title.length > 100) {
       aiStepDraftError.value = '步骤标题不能为空，且不能超过 100 个字符。'
       return
     }
 
-    if (knownTitles.has(normalizedTitle)) {
-      duplicateIds.add(draft.id)
-      continue
-    }
-
-    knownTitles.add(normalizedTitle)
     candidates.push({ ...draft, title })
-  }
-
-  if (!candidates.length) {
-    aiStepDrafts.value.forEach((draft) => {
-      if (duplicateIds.has(draft.id)) {
-        draft.selected = false
-      }
-    })
-    aiStepDraftError.value = '选中的草稿与现有步骤重复，请调整后再保存。'
-    return
   }
 
   isAiStepDraftSaving.value = true
@@ -2375,19 +2385,15 @@ async function handleSaveAiStepDrafts() {
 
     aiStepDrafts.value = aiStepDrafts.value
       .filter((draft) => !savedDraftIds.has(draft.id))
-      .map((draft) => duplicateIds.has(draft.id) ? { ...draft, selected: false } : draft)
 
     if (createdSteps.length) {
-      const duplicateText = duplicateIds.size ? `，另有 ${duplicateIds.size} 条重复草稿已取消选择` : ''
-      aiStepDraftMessage.value = `已加入 ${createdSteps.length} 个执行步骤${duplicateText}。`
+      aiStepDraftMessage.value = `已加入 ${createdSteps.length} 个执行步骤。`
     }
 
     if (batchResult.error) {
       aiStepDraftError.value = `还有 ${batchResult.unsavedStepCount} 个步骤未保存：${batchResult.error.message || '请重试。'}`
     }
   } catch (error) {
-    aiStepDrafts.value = aiStepDrafts.value
-      .map((draft) => duplicateIds.has(draft.id) ? { ...draft, selected: false } : draft)
     aiStepDraftError.value = error.message || '批量保存步骤失败，请重试。'
   } finally {
     isAiStepDraftSaving.value = false
@@ -2395,10 +2401,8 @@ async function handleSaveAiStepDrafts() {
 }
 
 async function openAiAdvisor() {
+  if (isAiAdvisorOpen.value) { closeAiAdvisor(); return }
   isAiAdvisorOpen.value = true
-  if (isComposerOpen.value) {
-    closeComposer()
-  }
   isFilterOpen.value = false
   isReminderOpen.value = false
   isSidebarOpen.value = false
@@ -2407,6 +2411,19 @@ async function openAiAdvisor() {
 
   await nextTick()
   aiMessageInputRef.value?.focus()
+}
+
+function openAiHistory() {
+  aiView.value = 'history'
+  if (!isAiAdvisorOpen.value) void openAiAdvisor()
+}
+
+function selectAiHistory(entry) {
+  aiAdvice.value = entry.advice
+  aiActiveEntryId.value = entry.id
+  aiView.value = 'plan'
+  aiCopied.value = false
+  aiError.value = ''
 }
 
 function closeAiAdvisor() {
@@ -2422,7 +2439,9 @@ function applyAiPrompt(prompt) {
 }
 
 async function handleAiAdviceSubmit() {
+  if (isAiSubmitting.value) return
   const message = aiMessage.value.trim()
+  const requestingUserId = user.value?.id
 
   aiError.value = ''
   aiCopied.value = false
@@ -2441,6 +2460,7 @@ async function handleAiAdviceSubmit() {
 
   try {
     const result = await getTaskAdvice({ message })
+    if (user.value?.id !== requestingUserId) return
     const advice = result?.advice?.trim()
 
     if (!advice) {
@@ -2448,8 +2468,9 @@ async function handleAiAdviceSubmit() {
     }
 
     aiAdvice.value = advice
+    aiActiveEntryId.value = recordAiHistory(message, advice).id
   } catch (error) {
-    aiError.value = error.message || '获取 AI 规划建议失败。'
+    if (user.value?.id === requestingUserId) aiError.value = error.message || '获取 AI 规划建议失败。'
   } finally {
     isAiSubmitting.value = false
   }
@@ -2592,6 +2613,7 @@ function resetGroupInvitation() {
   invitationAccount.value = ''
   invitationError.value = ''
   invitationMessage.value = ''
+  sentGroupInvitation.value = null
 }
 
 function toggleGroupInvite() {
@@ -2633,6 +2655,7 @@ async function handleCreateInvitation() {
     const invitation = await createGroupInvitation(selectedGroup.value.id, {
       account: invitationAccount.value.trim()
     })
+    sentGroupInvitation.value = invitation
 
     invitationAccount.value = ''
     invitationMessage.value = `已向 ${invitation.inviteeName || '该用户'} 发送邀请，等待对方处理。`
@@ -2653,11 +2676,14 @@ async function openGroupLeaveConfirm() {
     id: selectedGroup.value.id,
     name: selectedGroup.value.name
   }
+  groupLeavePreview.value = null
   deleteDialogError.value = ''
   syncBodyModalState()
 
   await nextTick()
-  deleteCancelButtonRef.value?.focus()
+  try {
+    groupLeavePreview.value = await getDeparturePreview(selectedGroup.value.id, user.value.id)
+  } catch (error) { deleteDialogError.value = error.message }
 }
 
 async function confirmLeaveGroup() {
@@ -2904,6 +2930,7 @@ async function confirmDeleteGroupTask() {
 }
 
 async function selectGroup(group) {
+  closeAiAdvisor()
   if (isGroupTaskSubmitting.value) {
     return
   }
@@ -3048,6 +3075,7 @@ function resetGroupForm() {
 }
 
 function openGroupComposer() {
+  closeAiAdvisor()
   if (selectedGroupTask.value) {
     closeGroupTaskDetail()
   }
@@ -3220,6 +3248,7 @@ async function handleCreateGroupTask() {
 }
 
 function openComposer() {
+  if (isComposerOpen.value) { closeComposer(); return }
   groupDetailRequestId += 1
   isGroupDetailLoading.value = false
   selectedGroup.value = null
@@ -3230,9 +3259,7 @@ function openComposer() {
     closeTaskDetail()
   }
 
-  resetTaskForm()
-
-  if (activeView.value === 'today') {
+  if (activeView.value === 'today' && !hasCreateDueValue.value && !taskForm.title.trim()) {
     setCreateDueParts(todayKey.value, '23:59')
   }
 
@@ -3243,12 +3270,44 @@ function openComposer() {
 }
 
 function closeComposer() {
-  if (isTaskSubmitting.value) {
-    return
-  }
-
   isComposerOpen.value = false
-  resetTaskForm()
+}
+
+function openCollaborationCenter() {
+  isCollaborationOpen.value = true
+  isSidebarOpen.value = false
+  isFilterOpen.value = false
+  isReminderOpen.value = false
+  syncBodyModalState()
+}
+
+function closeCollaborationCenter() {
+  isCollaborationOpen.value = false
+  syncBodyModalState()
+}
+
+async function refreshCurrentGroup() {
+  await refreshGroups()
+  if (selectedGroup.value) await selectGroup(selectedGroup.value)
+  void collaborationRef.value?.refresh()
+}
+
+async function handleGroupArchived() {
+  await refreshGroups()
+  await selectView('all')
+  void collaborationRef.value?.refresh()
+}
+
+async function handleCancelSentInvitation() {
+  if (!sentGroupInvitation.value || isGroupInviteSubmitting.value) return
+  isGroupInviteSubmitting.value = true
+  invitationError.value = ''
+  try {
+    await cancelGroupInvitation(selectedGroup.value.id, sentGroupInvitation.value.id)
+    sentGroupInvitation.value = null
+    invitationMessage.value = '邀请已撤销。'
+  } catch (error) { invitationError.value = error.message }
+  finally { isGroupInviteSubmitting.value = false }
 }
 
 function resetTaskForm() {
@@ -3275,15 +3334,6 @@ function addCreateStep() {
 
   if (title.length > 100) {
     composerError.value = '执行步骤不能超过 100 个字符。'
-    return
-  }
-
-  const isDuplicate = createStepDrafts.value.some((step) => (
-    step.title.toLocaleLowerCase() === title.toLocaleLowerCase()
-  ))
-
-  if (isDuplicate) {
-    composerError.value = '这个执行步骤已经添加过了。'
     return
   }
 
@@ -3323,7 +3373,7 @@ function removeCreateStep(stepId) {
     v-else
     class="todo-app"
     :class="{
-      'has-detail': selectedTask || selectedGroupTask || isComposerOpen || isGroupComposerOpen || isGroupTaskComposerOpen,
+      'has-detail': selectedTask || selectedGroupTask || isGroupComposerOpen || isGroupTaskComposerOpen,
       'is-detail-resizing': isDetailResizing
     }"
     :style="{ '--detail-panel-width': `${detailPanelWidth}px` }"
@@ -3338,6 +3388,7 @@ function removeCreateStep(stepId) {
       :is-group-list-loading="isGroupListLoading"
       :group-list-error="groupListError"
       :pending-invitation-count="pendingInvitationCount"
+      :collaboration-unread="collaborationUnread"
       @close="isSidebarOpen = false"
       @select-view="selectView"
       @select-group="selectGroup"
@@ -3345,7 +3396,12 @@ function removeCreateStep(stepId) {
       @create-group="openGroupComposer"
       @retry-groups="refreshGroups"
       @logout="openLogoutConfirm"
+      @open-collaboration="openCollaborationCenter"
     />
+
+    <CollaborationCenter ref="collaborationRef" :open="isCollaborationOpen" :user-id="user.id" :groups="groups" @close="closeCollaborationCenter" @open-group="selectGroup" @changed="refreshCurrentGroup" @unread-count="collaborationUnread = $event" />
+
+    <GroupWorkloadDialog :open="Boolean(groupLeaveCandidate)" :title="`退出 ${groupLeaveCandidate?.name || '工作组'}`" :workload="groupLeavePreview" :pending="isGroupLeaving" :error="deleteDialogError" confirm-label="确认退出" @reload="openGroupLeaveConfirm" @close="groupLeaveCandidate = null; syncBodyModalState()" @confirm="confirmLeaveGroup" />
 
     <InvitationCenter
       ref="invitationCenterCloseRef"
@@ -3393,6 +3449,7 @@ function removeCreateStep(stepId) {
         :is-invitation-valid="isInvitationValid"
         :invitation-error="invitationError"
         :invitation-message="invitationMessage"
+        :sent-invitation="sentGroupInvitation"
         :member-role-pending-user-id="memberRolePendingUserId"
         :member-role-error="memberRoleError"
         :member-role-message="memberRoleMessage"
@@ -3412,7 +3469,12 @@ function removeCreateStep(stepId) {
         @submit-invite="handleCreateInvitation"
         @clear-invitation-feedback="invitationError = ''; invitationMessage = ''"
         @update-role="openMemberRoleConfirm"
-      />
+        @cancel-invitation="handleCancelSentInvitation"
+      >
+        <template #management>
+          <GroupManagement v-if="canInviteGroupMember" :group="selectedGroup" :members="groupMembers" :user-id="user.id" @changed="refreshCurrentGroup" @archived="handleGroupArchived" />
+        </template>
+      </GroupWorkspace>
 
       <TaskWorkspace
         v-else
@@ -3446,8 +3508,6 @@ function removeCreateStep(stepId) {
         @clear-filters="clearListFilters"
         @set-status="setListStatus"
         @set-priority="setListPriority"
-        @open-ai="openAiAdvisor"
-        @create-task="openComposer"
         @retry="refreshTasks"
         @drag-start="handleTaskDragStart"
         @drag-end="handleTaskDragEnd"
@@ -3456,26 +3516,89 @@ function removeCreateStep(stepId) {
         @empty-action="handleEmptyAction"
         @change-page="changePage"
         @change-page-size="changePageSize"
-      />
-
-      <AiAdvisor
-        ref="aiMessageInputRef"
-        v-model:message="aiMessage"
-        :open="isAiAdvisorOpen"
-        :prompt-options="aiPromptOptions"
-        :unfinished-count="unfinishedTaskCount"
-        :stats="taskStats"
-        :is-submitting="isAiSubmitting"
-        :is-valid="isAiMessageValid"
-        :error-message="aiError"
-        :advice="aiAdvice"
-        :advice-blocks="aiAdviceBlocks"
-        :copied="aiCopied"
-        @close="closeAiAdvisor"
-        @apply-prompt="applyAiPrompt"
-        @submit="handleAiAdviceSubmit"
-        @copy="copyAiAdvice"
-      />
+      >
+        <template #modules>
+          <WorkspaceModules
+            :advice="aiHistory[0]?.advice || aiAdvice"
+            :history-count="aiHistory.length"
+            :history="aiHistory"
+            :draft-steps="createStepDrafts"
+            :ai-open="isAiAdvisorOpen"
+            :ai-pending="isAiSubmitting"
+            :unfinished-count="unfinishedTaskCount"
+            :draft-title="taskForm.title"
+            :draft-description="taskForm.description"
+            :draft-step-count="createStepDrafts.length + Number(Boolean(createStepDraft.trim()))"
+            :due-label="createDueLabel"
+            :has-due="hasCreateDueValue"
+            :composer-open="isComposerOpen"
+            :creating="isTaskSubmitting"
+            @open-ai="openAiAdvisor"
+            @open-history="openAiHistory"
+            @open-composer="openComposer"
+          >
+            <template #ai>
+              <AiAdvisor
+                ref="aiMessageInputRef"
+                v-model:message="aiMessage"
+                v-model:tab="aiView"
+                :open="isAiAdvisorOpen"
+                :prompt-options="aiPromptOptions"
+                :unfinished-count="unfinishedTaskCount"
+                :stats="taskStats"
+                :is-submitting="isAiSubmitting"
+                :is-valid="isAiMessageValid"
+                :error-message="aiError"
+                :advice="aiAdvice"
+                :advice-blocks="aiAdviceBlocks"
+                :history="aiHistory"
+                :active-entry-id="aiActiveEntryId"
+                :copied="aiCopied"
+                @close="closeAiAdvisor"
+                @apply-prompt="applyAiPrompt"
+                @submit="handleAiAdviceSubmit"
+                @copy="copyAiAdvice"
+                @select-history="selectAiHistory"
+              />
+            </template>
+            <template #compose>
+              <TaskComposer
+                v-model:title="taskForm.title"
+                v-model:description="taskForm.description"
+                v-model:status="taskForm.status"
+                v-model:priority="taskForm.priority"
+                v-model:step-draft="createStepDraft"
+                :open="isComposerOpen"
+                :view-label="currentView.label"
+                :submitting="isTaskSubmitting"
+                :valid="isTaskValid"
+                :error-message="composerError"
+                :status-options="statusOptions"
+                :priority-options="priorityOptions"
+                :due-label="createDueLabel"
+                :has-due-value="hasCreateDueValue"
+                :due-presets="duePresetOptions"
+                :is-due-preset-active="isCreateDuePresetActive"
+                :custom-due-open="isCreateCustomDueOpen"
+                :date-parts="createDateParts"
+                :time-parts="createTimeParts"
+                :step-drafts="createStepDrafts"
+                @close="closeComposer"
+                @submit="handleCreateTask"
+                @clear-error="composerError = ''"
+                @clear-due="clearCreateDue"
+                @apply-due-preset="applyCreateDuePreset"
+                @toggle-custom-due="toggleCreateCustomDue"
+                @update-date-part="updateCreateDatePart"
+                @update-time-part="updateCreateTimePart"
+                @due-change="Object.assign(createDueParts, $event)"
+                @add-step="addCreateStep"
+                @remove-step="removeCreateStep"
+              />
+            </template>
+          </WorkspaceModules>
+        </template>
+      </TaskWorkspace>
 
       <ConfirmationDialog
         ref="deleteCancelButtonRef"
@@ -3520,6 +3643,7 @@ function removeCreateStep(stepId) {
       @toggle-custom-due="toggleGroupTaskCustomDue"
       @update-date-part="updateGroupTaskDatePart"
       @update-time-part="updateGroupTaskTimePart"
+      @due-change="Object.assign(groupTaskDueParts, $event)"
       @resize-start="startDetailResize"
       @resize-reset="resetDetailPanelWidth"
       @resize-keydown="handleDetailResizeKeydown"
@@ -3528,6 +3652,9 @@ function removeCreateStep(stepId) {
     <GroupTaskDetail
       v-if="selectedGroupTask"
       :task="selectedGroupTask"
+      :group-id="selectedGroup.id"
+      :user-id="user.id"
+      :readonly="isSelectedGroupArchived"
       :group-name="selectedGroup?.name"
       :members="groupMembers"
       :can-manage="canManageSelectedGroupTask"
@@ -3571,45 +3698,6 @@ function removeCreateStep(stepId) {
       @resize-start="startDetailResize"
       @resize-reset="resetDetailPanelWidth"
       @resize-keydown="handleDetailResizeKeydown"
-    />
-
-    <TaskComposer
-      v-model:title="taskForm.title"
-      v-model:description="taskForm.description"
-      v-model:status="taskForm.status"
-      v-model:priority="taskForm.priority"
-      v-model:step-draft="createStepDraft"
-      :open="isComposerOpen"
-      :view-label="currentView.label"
-      :submitting="isTaskSubmitting"
-      :valid="isTaskValid"
-      :error-message="composerError"
-      :status-options="statusOptions"
-      :priority-options="priorityOptions"
-      :due-label="createDueLabel"
-      :has-due-value="hasCreateDueValue"
-      :due-presets="duePresetOptions"
-      :is-due-preset-active="isCreateDuePresetActive"
-      :custom-due-open="isCreateCustomDueOpen"
-      :date-parts="createDateParts"
-      :time-parts="createTimeParts"
-      :step-drafts="createStepDrafts"
-      :panel-width="detailPanelWidth"
-      :panel-bounds="detailPanelBounds"
-      :resizing="isDetailResizing"
-      v-on:close="closeComposer"
-      v-on:submit="handleCreateTask"
-      v-on:clear-error="composerError = ''"
-      v-on:clear-due="clearCreateDue"
-      v-on:apply-due-preset="applyCreateDuePreset"
-      v-on:toggle-custom-due="toggleCreateCustomDue"
-      v-on:update-date-part="updateCreateDatePart"
-      v-on:update-time-part="updateCreateTimePart"
-      v-on:add-step="addCreateStep"
-      v-on:remove-step="removeCreateStep"
-      v-on:resize-start="startDetailResize"
-      v-on:resize-reset="resetDetailPanelWidth"
-      v-on:resize-keydown="handleDetailResizeKeydown"
     />
 
     <aside v-if="selectedTask" class="detail-panel">
@@ -3997,62 +4085,7 @@ function removeCreateStep(stepId) {
 
                 <Transition name="property-reveal">
                   <div v-if="isEditCustomDueOpen" class="due-custom-fields">
-                    <div class="date-part-grid" aria-label="编辑截止日期">
-                      <label>
-                        <span>年</span>
-                        <input
-                          :value="editDateParts.year"
-                          inputmode="numeric"
-                          maxlength="4"
-                          placeholder="2026"
-                          @input="updateEditDatePart('year', $event.target.value)"
-                        />
-                      </label>
-                      <label>
-                        <span>月</span>
-                        <input
-                          :value="editDateParts.month"
-                          inputmode="numeric"
-                          maxlength="2"
-                          placeholder="07"
-                          @input="updateEditDatePart('month', $event.target.value)"
-                        />
-                      </label>
-                      <label>
-                        <span>日</span>
-                        <input
-                          :value="editDateParts.day"
-                          inputmode="numeric"
-                          maxlength="2"
-                          placeholder="08"
-                          @input="updateEditDatePart('day', $event.target.value)"
-                        />
-                      </label>
-                    </div>
-
-                    <div class="time-part-grid" aria-label="编辑截止时间">
-                      <label>
-                        <span>时</span>
-                        <input
-                          :value="editTimeParts.hour"
-                          inputmode="numeric"
-                          maxlength="2"
-                          placeholder="23"
-                          @input="updateEditTimePart('hour', $event.target.value)"
-                        />
-                      </label>
-                      <i>:</i>
-                      <label>
-                        <span>分</span>
-                        <input
-                          :value="editTimeParts.minute"
-                          inputmode="numeric"
-                          maxlength="2"
-                          placeholder="59"
-                          @input="updateEditTimePart('minute', $event.target.value)"
-                        />
-                      </label>
-                    </div>
+                    <DueWheelPicker :parts="editDueParts" @change="Object.assign(editDueParts, $event)" />
                   </div>
                 </Transition>
               </div>

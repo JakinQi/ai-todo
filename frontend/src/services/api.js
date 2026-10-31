@@ -1,6 +1,6 @@
 const API_BASE = '/api'
 
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   const token = localStorage.getItem('aiTodoToken')
   const headers = {
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -33,7 +33,9 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(resolveErrorMessage(data, response.status))
+    const error = new Error(resolveErrorMessage(data, response.status))
+    error.status = response.status
+    throw error
   }
 
   return data

@@ -20,5 +20,11 @@ public class TaskGroupMember {
 
     private String role;
 
+    private String status;
+
+    private Long membershipVersion;
+
+    private LocalDateTime leftAt;
+
     private LocalDateTime joinedAt;
 }

@@ -1,8 +1,9 @@
 <script setup>
 import { ref } from 'vue'
 import { RefreshCw, X } from '@lucide/vue'
+import { useDialogFocus } from '../../composables/useDialogFocus'
 
-defineProps({
+const props = defineProps({
   open: Boolean,
   content: {
     type: Object,
@@ -17,6 +18,8 @@ defineProps({
 
 const emit = defineEmits(['close', 'confirm', 'keydown'])
 const cancelButtonRef = ref(null)
+const dialogRef = ref(null)
+const onDialogKeydown = useDialogFocus(() => props.open, dialogRef, () => { if (!props.pending) emit('close') })
 
 defineExpose({
   focus: () => cancelButtonRef.value?.focus()
@@ -28,13 +31,14 @@ defineExpose({
     <Transition name="delete-dialog">
       <div v-if="open" class="delete-dialog-overlay" @click.self="emit('close')">
         <section
+          ref="dialogRef"
           class="delete-dialog"
           :class="`${content.kind}-dialog`"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="confirmation-dialog-title"
           aria-describedby="confirmation-dialog-description"
-          @keydown="emit('keydown', $event)"
+          @keydown="onDialogKeydown($event); emit('keydown', $event)"
         >
           <header class="delete-dialog-header">
             <span class="delete-dialog-mark">
