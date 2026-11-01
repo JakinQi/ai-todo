@@ -5,12 +5,10 @@ import AuthView from './components/auth/AuthView.vue'
 import ConfirmationDialog from './components/common/ConfirmationDialog.vue'
 import GroupComposer from './components/groups/GroupComposer.vue'
 import GroupTaskComposer from './components/groups/GroupTaskComposer.vue'
-import GroupTaskDetail from './components/groups/GroupTaskDetail.vue'
 import GroupWorkloadDialog from './components/groups/GroupWorkloadDialog.vue'
 import GroupWorkspace from './components/groups/GroupWorkspace.vue'
 import InvitationCenter from './components/groups/InvitationCenter.vue'
 import AppSidebar from './components/layout/AppSidebar.vue'
-import WorkspaceModules from './components/layout/WorkspaceModules.vue'
 import TaskWorkspace from './components/tasks/TaskWorkspace.vue'
 import TaskComposer from './components/tasks/TaskComposer.vue'
 import DueWheelPicker from './components/common/DueWheelPicker.vue'
@@ -81,6 +79,8 @@ import {
   updateGroupMemberRole
 } from './services/api'
 import { parseAdvice } from './utils/content'
+import { dueUpdate } from './utils/taskEditing'
+import { getTaskCompletionPreview, getGroupTaskCompletionPreview } from './services/api'
 import {
   END_OF_DAY_TIME,
   formatDateKey,
@@ -99,7 +99,24 @@ import { groupRoleLabel } from './utils/groups'
 import { priorityText, statusText } from './utils/tasks'
 
 const GroupManagement = defineAsyncComponent(() => import('./components/groups/GroupManagement.vue'))
+const GroupTaskDetail = defineAsyncComponent(() => import('./components/groups/GroupTaskDetail.vue'))
 const CollaborationCenter = defineAsyncComponent(() => import('./components/groups/CollaborationCenter.vue'))
+const MyCollaborations = defineAsyncComponent(() => import('./components/groups/MyCollaborations.vue'))
+const completionCandidate = ref(null)
+const completionSubmitting = ref(false)
+const completionError = ref('')
+const completionDialogContent = computed(() => ({
+  kind: 'complete-task', icon: Check, warningIcon: ListChecks, eyebrow: '完成任务',
+  title: '仍有步骤未完成，继续完成任务？',
+  description: completionCandidate.value?.task.title || '',
+  warning: `还有 ${completionCandidate.value?.count || 0} 个未完成步骤。继续后，步骤将保留原有状态。`,
+  confirmLabel: '继续完成任务', busyLabel: '保存中'
+}))
+const completionChecking = ref(false)
+const personalStatusSaving = ref(false)
+let completionCheckId = 0
+const collaborationFocusStepId = ref(null)
+const groupTaskFilters = reactive({ keyword: '', status: '', assigneeFilter: 'ALL', sortBy: 'CREATED_AT', sortDirection: 'DESC' })
 
 const authMode = ref('login')
 const user = ref(null)
@@ -209,6 +226,7 @@ const detailPropertiesRef = ref(null)
 const groupInvitePanelRef = ref(null)
 const invitationCenterCloseRef = ref(null)
 const aiMessageInputRef = ref(null)
+const taskComposerRef = ref(null)
 const deleteCancelButtonRef = ref(null)
 const TASK_ORDER_STORAGE_PREFIX = 'aiTodoTaskOrder'
 const TASK_STEP_BATCH_SIZE = 10
@@ -507,7 +525,8 @@ const views = computed(() => [
   { key: 'planned', label: '计划内', icon: CalendarDays, count: plannedTaskSnapshot.value.length },
   { key: 'important', label: '重要', icon: Star, count: importantTaskSnapshot.value.length },
   { key: 'progress', label: '进行中', icon: RefreshCw, count: inProgressTaskSnapshot.value.length },
-  { key: 'done', label: '已完成', icon: Check, count: doneTaskSnapshot.value.length }
+  { key: 'done', label: '已完成', icon: Check, count: doneTaskSnapshot.value.length },
+  { key: 'collaboration', label: '我的协作事项', icon: UsersRound, count: null }
 ])
 
 const todayKey = computed(() => toLocalDateKey(new Date()))
@@ -725,7 +744,7 @@ watch(aiMessage, () => {
   if (aiError.value) {
     aiError.value = ''
   }
-})
+}, { flush: 'sync' })
 
 watch(() => user.value?.id, () => {
   const latest = aiHistory.value[0]
@@ -768,6 +787,12 @@ onBeforeUnmount(() => {
 
 function handleDocumentKeydown(event) {
   if (event.key !== 'Escape') {
+    return
+  }
+
+  if (completionCandidate.value) {
+    if (!completionSubmitting.value) completionCandidate.value = null
+    syncBodyModalState()
     return
   }
 
@@ -837,7 +862,7 @@ function handleDocumentKeydown(event) {
 function syncBodyModalState() {
   document.body.classList.toggle(
     'modal-open',
-    isConfirmationDialogOpen.value || isInvitationCenterOpen.value || isCollaborationOpen.value || Boolean(groupLeaveCandidate.value)
+    isConfirmationDialogOpen.value || isInvitationCenterOpen.value || isCollaborationOpen.value || Boolean(groupLeaveCandidate.value) || Boolean(completionCandidate.value)
   )
 }
 
@@ -927,6 +952,7 @@ async function handleAuthSubmit() {
 }
 
 async function handleCreateTask() {
+  if (isTaskSubmitting.value) return
   composerError.value = ''
   errorMessage.value = ''
   successMessage.value = ''
@@ -940,6 +966,7 @@ async function handleCreateTask() {
 
   if (due.error) {
     composerError.value = due.error
+    isComposerOpen.value = true
     isCreateCustomDueOpen.value = true
     return
   }
@@ -952,8 +979,15 @@ async function handleCreateTask() {
   }
 
   const requestedStatus = taskForm.status
+  const draftTitles = createStepDrafts.value.map(step => step.title.trim())
+  const invalidStepIndex = draftTitles.findIndex(title => !title || title.length > 100)
+  if (invalidStepIndex !== -1) {
+    composerError.value = `请填写第 ${invalidStepIndex + 1} 个执行步骤，且不能超过 100 个字符。`
+    isComposerOpen.value = true
+    return
+  }
   const stepTitles = [
-    ...createStepDrafts.value.map((step) => step.title),
+    ...draftTitles,
     ...(pendingStepTitle ? [pendingStepTitle] : [])
   ]
 
@@ -985,6 +1019,8 @@ async function handleCreateTask() {
     isComposerOpen.value = false
     taskPage.page = 1
     await refreshTasks()
+    await nextTick()
+    filterMenuRef.value?.scrollToTop()
 
     if (failedStatus || failedSteps) {
       const failures = [
@@ -1287,6 +1323,9 @@ async function refreshGroups() {
 }
 
 function resetGroupTaskCollection() {
+  collaborationFocusStepId.value = null
+  Object.keys(groupTaskFilters).forEach(key => delete groupTaskFilters[key])
+  Object.assign(groupTaskFilters, { keyword: '', status: '', assigneeFilter: 'ALL', sortBy: 'CREATED_AT', sortDirection: 'DESC' })
   groupTaskListRequestId += 1
   groupTaskDetailRequestId += 1
   groupTasks.value = []
@@ -1319,7 +1358,7 @@ async function refreshGroupTasks(page = groupTaskPage.page) {
   groupTaskListError.value = ''
 
   try {
-    const result = await listGroupTasks(groupId, targetPage, groupTaskPage.size)
+    const result = await listGroupTasks(groupId, targetPage, groupTaskPage.size, { ...groupTaskFilters })
 
     if (
       requestId !== groupTaskListRequestId ||
@@ -1361,6 +1400,12 @@ function changeGroupTaskPage(page) {
   }
 
   return refreshGroupTasks(page)
+}
+
+function filterGroupTasks(filters) {
+  Object.keys(groupTaskFilters).forEach(key => delete groupTaskFilters[key])
+  Object.assign(groupTaskFilters, filters)
+  return refreshGroupTasks(1)
 }
 
 function changeGroupTaskPageSize(size) {
@@ -1413,6 +1458,7 @@ function switchAuthMode(mode) {
 }
 
 function logout() {
+  cancelCompletionPreview()
   closeAiAdvisor()
   isComposerOpen.value = false
   resetTaskForm()
@@ -1506,6 +1552,7 @@ function confirmDialogAction() {
 }
 
 async function selectView(key) {
+  cancelCompletionPreview()
   if (isGroupTaskSubmitting.value) {
     return
   }
@@ -1541,6 +1588,12 @@ async function selectView(key) {
     listFilters.priority = ''
   }
 
+  if (key === 'collaboration') {
+    closeTaskDetail()
+    closeComposer()
+    closeAiAdvisor()
+    return
+  }
   await refreshTasks()
 }
 
@@ -1727,23 +1780,12 @@ function toggleCreateCustomDue() {
 
   if (isCreateCustomDueOpen.value) {
     nextTick(() => {
-      document.querySelector('.create-due-section .due-custom-fields')?.scrollIntoView({
-        behavior: 'smooth',
+      document.querySelector('.dock-due-fields .due-wheel-picker')?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
         block: 'nearest'
       })
     })
   }
-}
-
-function updateCreateDatePart(part, value) {
-  const maxLength = part === 'year' ? 4 : 2
-  createDueParts[part] = String(value).replace(/\D/g, '').slice(0, maxLength)
-  composerError.value = ''
-}
-
-function updateCreateTimePart(part, value) {
-  createDueParts[part] = String(value).replace(/\D/g, '').slice(0, 2)
-  composerError.value = ''
 }
 
 function setCreateDueParts(date, time) {
@@ -1877,6 +1919,7 @@ function resolveEditDueValues() {
 }
 
 async function openTaskDetail(task) {
+  cancelCompletionPreview()
   const taskId = task.id
   selectedTask.value = task
   expandedDetailSection.value = null
@@ -1954,11 +1997,8 @@ async function handleUpdateTask() {
     const payload = {
       title: editForm.title.trim(),
       description: editForm.description.trim(),
-      priority: editForm.priority
-    }
-
-    if (due.date) {
-      payload.dueAt = `${due.date}T${due.time}`
+      priority: editForm.priority,
+      ...dueUpdate(selectedTask.value.dueAt, due)
     }
 
     const updated = await updateTask(selectedTask.value.id, payload)
@@ -2030,13 +2070,17 @@ async function confirmDeleteTask() {
   await refreshTasks()
 }
 
-async function handleStatusChange(task, status) {
+async function handleStatusChange(task, status, confirmed = false) {
   if (!task || task.status === status) {
     return
   }
 
+  if (completionChecking.value || personalStatusSaving.value) return false
+  if (status === 'DONE' && !confirmed && !await checkCompletion('PERSONAL', task)) return false
+
   errorMessage.value = ''
   detailError.value = ''
+  personalStatusSaving.value = true
 
   try {
     const updated = await updateTaskStatus(task.id, { status })
@@ -2048,6 +2092,8 @@ async function handleStatusChange(task, status) {
 
     await refreshTasks()
 
+    return true
+
   } catch (error) {
     const message = error.message || '更新任务状态失败。'
 
@@ -2056,6 +2102,73 @@ async function handleStatusChange(task, status) {
     } else {
       errorMessage.value = message
     }
+    return false
+  } finally {
+    personalStatusSaving.value = false
+  }
+}
+
+function cancelCompletionPreview() {
+  completionCheckId++
+  completionChecking.value = false
+  completionCandidate.value = null
+  completionError.value = ''
+  syncBodyModalState()
+}
+
+async function checkCompletion(kind, task, groupId = null) {
+  const id = ++completionCheckId
+  const currentUserId = user.value?.id
+  completionChecking.value = true
+  completionError.value = ''
+  try {
+    let preview
+    if (kind === 'GROUP') preview = await getGroupTaskCompletionPreview(groupId, task.id)
+    else preview = await getTaskCompletionPreview(task.id)
+    if (id !== completionCheckId || user.value?.id !== currentUserId) return false
+    if (String(preview?.taskId) !== String(task.id) || !Number.isInteger(preview?.unfinishedStepCount) || preview.unfinishedStepCount < 0) {
+      throw new Error('步骤状态读取不完整，请刷新后重试。')
+    }
+    if (preview.unfinishedStepCount > 0) {
+      completionCandidate.value = { kind, task: { ...task }, groupId, count: preview.unfinishedStepCount }
+      syncBodyModalState()
+      return false
+    }
+    return true
+  } catch (e) {
+    if (id === completionCheckId) {
+      if (kind === 'GROUP') groupTaskDetailError.value = e.message
+      else if (selectedTask.value?.id === task.id) detailError.value = e.message
+      else errorMessage.value = e.message
+    }
+    return false
+  } finally {
+    if (id === completionCheckId) completionChecking.value = false
+  }
+}
+
+async function confirmTaskCompletion() {
+  const candidate = completionCandidate.value
+  if (!candidate || completionSubmitting.value) return
+  completionSubmitting.value = true
+  completionError.value = ''
+  try {
+    let success = false
+    if (candidate.kind === 'GROUP') {
+      if (selectedGroup.value?.id !== candidate.groupId || selectedGroupTask.value?.id !== candidate.task.id) {
+        completionCandidate.value = null
+        return
+      }
+      success = await handleUpdateGroupTaskStatus('DONE', true)
+      completionError.value = groupTaskDetailError.value
+    } else {
+      success = await handleStatusChange(candidate.task, 'DONE', true)
+      completionError.value = detailError.value || errorMessage.value
+    }
+    if (success) completionCandidate.value = null
+  } finally {
+    completionSubmitting.value = false
+    syncBodyModalState()
   }
 }
 
@@ -2090,6 +2203,7 @@ function splitDueAt(value) {
 }
 
 function closeTaskDetail() {
+  cancelCompletionPreview()
   selectedTask.value = null
   expandedDetailSection.value = null
   isEditCustomDueOpen.value = false
@@ -2402,6 +2516,7 @@ async function handleSaveAiStepDrafts() {
 
 async function openAiAdvisor() {
   if (isAiAdvisorOpen.value) { closeAiAdvisor(); return }
+  if (filterMenuRef.value?.isCompact()) closeComposer()
   isAiAdvisorOpen.value = true
   isFilterOpen.value = false
   isReminderOpen.value = false
@@ -2410,7 +2525,7 @@ async function openAiAdvisor() {
   syncBodyModalState()
 
   await nextTick()
-  aiMessageInputRef.value?.focus()
+  aiMessageInputRef.value?.focus({ initial: true })
 }
 
 function openAiHistory() {
@@ -2457,6 +2572,7 @@ async function handleAiAdviceSubmit() {
   }
 
   isAiSubmitting.value = true
+  aiMessage.value = ''
 
   try {
     const result = await getTaskAdvice({ message })
@@ -2470,7 +2586,10 @@ async function handleAiAdviceSubmit() {
     aiAdvice.value = advice
     aiActiveEntryId.value = recordAiHistory(message, advice).id
   } catch (error) {
-    if (user.value?.id === requestingUserId) aiError.value = error.message || '获取 AI 规划建议失败。'
+    if (user.value?.id === requestingUserId) {
+      if (!aiMessage.value.trim()) aiMessage.value = message
+      aiError.value = error.message || '获取 AI 规划建议失败。'
+    }
   } finally {
     isAiSubmitting.value = false
   }
@@ -2715,6 +2834,8 @@ async function confirmLeaveGroup() {
 }
 
 async function openGroupTaskDetail(task) {
+  cancelCompletionPreview()
+  collaborationFocusStepId.value = null
   if (!selectedGroup.value || !task) {
     return
   }
@@ -2764,6 +2885,7 @@ async function openGroupTaskDetail(task) {
 }
 
 function closeGroupTaskDetail() {
+  cancelCompletionPreview()
   groupTaskDetailRequestId += 1
   selectedGroupTask.value = null
   groupTaskDetailError.value = ''
@@ -2810,6 +2932,7 @@ async function handleUpdateGroupTask(payload) {
 
     if (String(selectedGroup.value?.id) === String(groupId)) {
       replaceGroupTask(updated)
+      await refreshGroupTasks()
     }
   } catch (error) {
     groupTaskDetailError.value = error.message || '团队任务更新失败，请稍后重试。'
@@ -2818,7 +2941,7 @@ async function handleUpdateGroupTask(payload) {
   }
 }
 
-async function handleUpdateGroupTaskStatus(status) {
+async function handleUpdateGroupTaskStatus(status, confirmed = false) {
   const groupId = selectedGroup.value?.id
   const taskId = selectedGroupTask.value?.id
 
@@ -2832,6 +2955,9 @@ async function handleUpdateGroupTaskStatus(status) {
     return
   }
 
+  if (completionChecking.value) return false
+  if (status === 'DONE' && !confirmed && !await checkCompletion('GROUP', selectedGroupTask.value, groupId)) return false
+
   groupTaskDetailError.value = ''
   isGroupTaskStatusSaving.value = true
 
@@ -2840,9 +2966,12 @@ async function handleUpdateGroupTaskStatus(status) {
 
     if (String(selectedGroup.value?.id) === String(groupId)) {
       replaceGroupTask(updated)
+      await refreshGroupTasks()
     }
+    return true
   } catch (error) {
     groupTaskDetailError.value = error.message || '团队任务状态更新失败，请稍后重试。'
+    return false
   } finally {
     isGroupTaskStatusSaving.value = false
   }
@@ -2864,6 +2993,7 @@ async function handleUpdateGroupTaskAssignee(assigneeId) {
 
     if (String(selectedGroup.value?.id) === String(groupId)) {
       replaceGroupTask(updated)
+      await refreshGroupTasks()
     }
   } catch (error) {
     groupTaskDetailError.value = error.message || '任务负责人更新失败，请稍后重试。'
@@ -2930,6 +3060,7 @@ async function confirmDeleteGroupTask() {
 }
 
 async function selectGroup(group) {
+  cancelCompletionPreview()
   closeAiAdvisor()
   if (isGroupTaskSubmitting.value) {
     return
@@ -3000,6 +3131,20 @@ async function selectGroup(group) {
   }
 
   isGroupDetailLoading.value = false
+}
+
+async function openCollaborationTask({ group, task, stepId }) {
+  await selectGroup(group)
+  await openGroupTaskDetail(task)
+  collaborationFocusStepId.value = stepId
+}
+
+function applyGroupProfile(updated) {
+  if (String(selectedGroup.value?.id) === String(updated.id)) selectedGroup.value = normalizeGroup(updated)
+  groups.value = groups.value.map(group => {
+    if (String(group.id) === String(updated.id)) return normalizeGroup(updated)
+    return group
+  })
 }
 
 async function openMemberRoleConfirm(member, role) {
@@ -3247,26 +3392,28 @@ async function handleCreateGroupTask() {
   }
 }
 
-function openComposer() {
-  if (isComposerOpen.value) { closeComposer(); return }
+async function openComposer() {
+  if (filterMenuRef.value?.isCompact()) closeAiAdvisor()
   groupDetailRequestId += 1
   isGroupDetailLoading.value = false
   selectedGroup.value = null
   groupMembers.value = []
   closeGroupComposer()
   closeGroupTaskComposer()
-  if (selectedTask.value) {
-    closeTaskDetail()
-  }
-
-  if (activeView.value === 'today' && !hasCreateDueValue.value && !taskForm.title.trim()) {
-    setCreateDueParts(todayKey.value, '23:59')
-  }
+  prepareTaskDraft()
 
   isComposerOpen.value = true
   isFilterOpen.value = false
   isReminderOpen.value = false
   isSidebarOpen.value = false
+  await nextTick()
+  taskComposerRef.value?.focus()
+}
+
+function prepareTaskDraft() {
+  if (activeView.value === 'today' && !hasCreateDueValue.value && !taskForm.title.trim()) {
+    setCreateDueParts(todayKey.value, '23:59')
+  }
 }
 
 function closeComposer() {
@@ -3344,6 +3491,13 @@ function addCreateStep() {
 
 function removeCreateStep(stepId) {
   createStepDrafts.value = createStepDrafts.value.filter((step) => step.id !== stepId)
+  composerError.value = ''
+}
+
+function updateCreateStep(stepId, title) {
+  if (isTaskSubmitting.value) return
+  const step = createStepDrafts.value.find(item => item.id === stepId)
+  if (step) step.title = title
   composerError.value = ''
 }
 
@@ -3425,7 +3579,7 @@ function removeCreateStep(stepId) {
       @accept="handleAcceptInvitation"
     />
 
-    <section class="task-board" :class="{ 'group-board': selectedGroup }">
+    <section class="task-board" :class="{ 'group-board': selectedGroup, 'personal-board': !selectedGroup && activeView !== 'collaboration', 'collaboration-board': !selectedGroup && activeView === 'collaboration' }">
       <GroupWorkspace
         v-if="selectedGroup"
         ref="groupInvitePanelRef"
@@ -3442,6 +3596,7 @@ function removeCreateStep(stepId) {
         :task-page="groupTaskPage"
         :task-list-loading="isGroupTaskListLoading"
         :task-list-error="groupTaskListError"
+        :task-filters="groupTaskFilters"
         :selected-task-id="selectedGroupTask?.id"
         :can-invite="canInviteGroupMember"
         :is-invite-open="isGroupInviteOpen"
@@ -3470,11 +3625,14 @@ function removeCreateStep(stepId) {
         @clear-invitation-feedback="invitationError = ''; invitationMessage = ''"
         @update-role="openMemberRoleConfirm"
         @cancel-invitation="handleCancelSentInvitation"
+        @filter-tasks="filterGroupTasks"
       >
         <template #management>
-          <GroupManagement v-if="canInviteGroupMember" :group="selectedGroup" :members="groupMembers" :user-id="user.id" @changed="refreshCurrentGroup" @archived="handleGroupArchived" />
+          <GroupManagement v-if="canInviteGroupMember" :group="selectedGroup" :members="groupMembers" :user-id="user.id" @changed="refreshCurrentGroup" @archived="handleGroupArchived" @updated="applyGroupProfile" />
         </template>
       </GroupWorkspace>
+
+      <MyCollaborations v-else-if="activeView === 'collaboration'" @open-sidebar="isSidebarOpen = true" @open-task="openCollaborationTask" />
 
       <TaskWorkspace
         v-else
@@ -3502,6 +3660,7 @@ function removeCreateStep(stepId) {
         :page="taskPage"
         :get-step-stats="getTaskStepStats"
         :get-step-label="taskStepListLabel"
+        :status-busy="completionChecking || personalStatusSaving || completionSubmitting"
         @open-sidebar="isSidebarOpen = true"
         @clear-search="clearSearch"
         @open-task="handleTaskItemClick"
@@ -3517,86 +3676,68 @@ function removeCreateStep(stepId) {
         @change-page="changePage"
         @change-page-size="changePageSize"
       >
-        <template #modules>
-          <WorkspaceModules
-            :advice="aiHistory[0]?.advice || aiAdvice"
-            :history-count="aiHistory.length"
-            :history="aiHistory"
-            :draft-steps="createStepDrafts"
-            :ai-open="isAiAdvisorOpen"
-            :ai-pending="isAiSubmitting"
+        <template #assistant>
+          <AiAdvisor
+            ref="aiMessageInputRef"
+            v-model:message="aiMessage"
+            v-model:tab="aiView"
+            :open="isAiAdvisorOpen"
+            :prompt-options="aiPromptOptions"
             :unfinished-count="unfinishedTaskCount"
-            :draft-title="taskForm.title"
-            :draft-description="taskForm.description"
-            :draft-step-count="createStepDrafts.length + Number(Boolean(createStepDraft.trim()))"
-            :due-label="createDueLabel"
-            :has-due="hasCreateDueValue"
-            :composer-open="isComposerOpen"
-            :creating="isTaskSubmitting"
-            @open-ai="openAiAdvisor"
+            :stats="taskStats"
+            :is-submitting="isAiSubmitting"
+            :is-valid="isAiMessageValid"
+            :error-message="aiError"
+            :advice="aiAdvice"
+            :advice-blocks="aiAdviceBlocks"
+            :history="aiHistory"
+            :active-entry-id="aiActiveEntryId"
+            :copied="aiCopied"
+            @open="openAiAdvisor"
             @open-history="openAiHistory"
-            @open-composer="openComposer"
-          >
-            <template #ai>
-              <AiAdvisor
-                ref="aiMessageInputRef"
-                v-model:message="aiMessage"
-                v-model:tab="aiView"
-                :open="isAiAdvisorOpen"
-                :prompt-options="aiPromptOptions"
-                :unfinished-count="unfinishedTaskCount"
-                :stats="taskStats"
-                :is-submitting="isAiSubmitting"
-                :is-valid="isAiMessageValid"
-                :error-message="aiError"
-                :advice="aiAdvice"
-                :advice-blocks="aiAdviceBlocks"
-                :history="aiHistory"
-                :active-entry-id="aiActiveEntryId"
-                :copied="aiCopied"
-                @close="closeAiAdvisor"
-                @apply-prompt="applyAiPrompt"
-                @submit="handleAiAdviceSubmit"
-                @copy="copyAiAdvice"
-                @select-history="selectAiHistory"
-              />
-            </template>
-            <template #compose>
-              <TaskComposer
-                v-model:title="taskForm.title"
-                v-model:description="taskForm.description"
-                v-model:status="taskForm.status"
-                v-model:priority="taskForm.priority"
-                v-model:step-draft="createStepDraft"
-                :open="isComposerOpen"
-                :view-label="currentView.label"
-                :submitting="isTaskSubmitting"
-                :valid="isTaskValid"
-                :error-message="composerError"
-                :status-options="statusOptions"
-                :priority-options="priorityOptions"
-                :due-label="createDueLabel"
-                :has-due-value="hasCreateDueValue"
-                :due-presets="duePresetOptions"
-                :is-due-preset-active="isCreateDuePresetActive"
-                :custom-due-open="isCreateCustomDueOpen"
-                :date-parts="createDateParts"
-                :time-parts="createTimeParts"
-                :step-drafts="createStepDrafts"
-                @close="closeComposer"
-                @submit="handleCreateTask"
-                @clear-error="composerError = ''"
-                @clear-due="clearCreateDue"
-                @apply-due-preset="applyCreateDuePreset"
-                @toggle-custom-due="toggleCreateCustomDue"
-                @update-date-part="updateCreateDatePart"
-                @update-time-part="updateCreateTimePart"
-                @due-change="Object.assign(createDueParts, $event)"
-                @add-step="addCreateStep"
-                @remove-step="removeCreateStep"
-              />
-            </template>
-          </WorkspaceModules>
+            @close="closeAiAdvisor"
+            @apply-prompt="applyAiPrompt"
+            @submit="handleAiAdviceSubmit"
+            @copy="copyAiAdvice"
+            @select-history="selectAiHistory"
+          />
+        </template>
+        <template #composer>
+          <TaskComposer
+            ref="taskComposerRef"
+            v-model:title="taskForm.title"
+            v-model:description="taskForm.description"
+            v-model:status="taskForm.status"
+            v-model:priority="taskForm.priority"
+            v-model:step-draft="createStepDraft"
+            :open="isComposerOpen"
+            :view-label="currentView.label"
+            :submitting="isTaskSubmitting"
+            :valid="isTaskValid"
+            :error-message="composerError"
+            :status-options="statusOptions"
+            :priority-options="priorityOptions"
+            :due-label="createDueLabel"
+            :has-due-value="hasCreateDueValue"
+            :due-presets="duePresetOptions"
+            :is-due-preset-active="isCreateDuePresetActive"
+            :custom-due-open="isCreateCustomDueOpen"
+            :date-parts="createDateParts"
+            :time-parts="createTimeParts"
+            :step-drafts="createStepDrafts"
+            @open="openComposer"
+            @activate="prepareTaskDraft"
+            @close="closeComposer"
+            @submit="handleCreateTask"
+            @clear-error="composerError = ''"
+            @clear-due="clearCreateDue"
+            @apply-due-preset="applyCreateDuePreset"
+            @toggle-custom-due="toggleCreateCustomDue"
+            @due-change="Object.assign(createDueParts, $event)"
+            @add-step="addCreateStep"
+            @remove-step="removeCreateStep"
+            @update-step="updateCreateStep"
+          />
         </template>
       </TaskWorkspace>
 
@@ -3655,6 +3796,7 @@ function removeCreateStep(stepId) {
       :group-id="selectedGroup.id"
       :user-id="user.id"
       :readonly="isSelectedGroupArchived"
+      :focus-step-id="collaborationFocusStepId"
       :group-name="selectedGroup?.name"
       :members="groupMembers"
       :can-manage="canManageSelectedGroupTask"
@@ -3681,6 +3823,10 @@ function removeCreateStep(stepId) {
       @resize-reset="resetDetailPanelWidth"
       @resize-keydown="handleDetailResizeKeydown"
     />
+
+    <ConfirmationDialog :open="Boolean(completionCandidate)" :content="completionDialogContent"
+      :pending="completionSubmitting" :error-message="completionError"
+      @close="!completionSubmitting && cancelCompletionPreview()" @confirm="confirmTaskCompletion" />
 
     <GroupComposer
       v-model:name="groupForm.name"
@@ -4008,6 +4154,7 @@ function removeCreateStep(stepId) {
                   :key="option.value"
                   type="button"
                   :class="{ active: selectedTask.status === option.value }"
+                  :disabled="completionChecking || personalStatusSaving || completionSubmitting"
                   @click="selectDetailStatus(option.value)"
                 >
                   <Circle v-if="option.value === 'TODO'" :size="16" />
@@ -4088,6 +4235,7 @@ function removeCreateStep(stepId) {
                     <DueWheelPicker :parts="editDueParts" @change="Object.assign(editDueParts, $event)" />
                   </div>
                 </Transition>
+                <button class="clear-task-due" type="button" :disabled="isDetailSaving" @click="setEditDueParts('', '')"><X :size="13" />清除截止时间</button>
               </div>
             </Transition>
           </section>

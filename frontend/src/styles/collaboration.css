@@ -431,6 +431,31 @@ body.dialog-layer-open { overflow: hidden; }
   cursor: pointer;
 }
 
+.collaboration-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.collaboration-load-error > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-load-error button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 7px 9px;
+  color: #a15e60;
+  background: #fff9f9;
+  border: 1px solid #edcece;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
 .member-picker {
   position: relative;
   width: fit-content;

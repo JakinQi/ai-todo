@@ -32,6 +32,7 @@ import {
 } from '../../utils/dateTime'
 import { groupInitial, groupRoleLabel } from '../../utils/groups'
 import { priorityText, statusText } from '../../utils/tasks'
+import { dueUpdate } from '../../utils/taskEditing'
 const GroupTaskSteps = defineAsyncComponent(() => import('./GroupTaskSteps.vue'))
 
 const props = defineProps({
@@ -43,6 +44,7 @@ const props = defineProps({
   groupId: { required: true },
   userId: { required: true },
   readonly: Boolean,
+  focusStepId: { type: [String, Number], default: null },
   loading: Boolean,
   saving: Boolean,
   statusSaving: Boolean,
@@ -123,6 +125,12 @@ function resetDueToTask() {
   localError.value = ''
 }
 
+function clearDue() {
+  Object.assign(dueParts, { year: '', month: '', day: '', hour: '', minute: '' })
+  localError.value = ''
+  emit('clear-error')
+}
+
 function toggleSection(section, editable = true) {
   if (!editable) {
     return
@@ -194,11 +202,8 @@ function submitChanges() {
   const payload = {
     title: draft.title.trim(),
     description: draft.description,
-    priority: draft.priority
-  }
-
-  if (dueResolution.value.date) {
-    payload.dueAt = `${dueResolution.value.date}T${dueResolution.value.time}`
+    priority: draft.priority,
+    ...dueUpdate(props.task.dueAt, dueResolution.value)
   }
 
   emit('save', payload)
@@ -274,7 +279,7 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
           </div>
         </header>
 
-        <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" />
+        <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" :focus-step-id="focusStepId" />
 
         <div class="property-stack group-task-property-stack">
           <section class="property-item status-item" :class="{ expanded: expandedSection === 'status', readonly: !canUpdateStatus }">
@@ -416,6 +421,7 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
                   <DueWheelPicker :parts="dueParts" @change="Object.assign(dueParts, $event)" />
                 </div>
                 <button class="group-task-reset-due" type="button" @click="resetDueToTask"><History :size="13" /> 恢复原时间</button>
+                <button class="clear-task-due" type="button" :disabled="isBusy" @click="clearDue"><X :size="13" />清除截止时间</button>
               </div>
             </Transition>
           </section>

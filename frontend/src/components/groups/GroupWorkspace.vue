@@ -24,6 +24,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDueAt } from '../../utils/dateTime'
 import { formatGroupDate, groupInitial, groupRoleLabel } from '../../utils/groups'
 import { priorityText, statusText } from '../../utils/tasks'
+import GroupTaskFilters from './GroupTaskFilters.vue'
 
 const props = defineProps({
   group: {
@@ -61,6 +62,7 @@ const props = defineProps({
     required: true
   },
   taskListLoading: Boolean,
+  taskFilters: { type: Object, default: () => ({}) },
   taskListError: {
     type: String,
     default: ''
@@ -113,7 +115,8 @@ const emit = defineEmits([
   'submit-invite',
   'clear-invitation-feedback',
   'update-role',
-  'cancel-invitation'
+  'cancel-invitation',
+  'filter-tasks'
 ])
 const invitationAccount = defineModel('invitationAccount', { type: String, default: '' })
 const invitePanelRef = ref(null)
@@ -323,8 +326,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
           <span>团队任务</span>
           <strong>{{ taskPage.total }}</strong>
         </div>
-        <small>按创建时间排列</small>
       </header>
+
+      <GroupTaskFilters :key="group.id" :members="members" :filters="taskFilters" @change="emit('filter-tasks', $event)" />
 
       <div v-if="taskListError" class="group-task-list-error" role="alert">
         <span>{{ taskListError }}</span>

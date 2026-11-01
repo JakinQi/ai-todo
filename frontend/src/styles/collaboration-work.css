@@ -1,0 +1,73 @@
+.team-task-filters {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.5fr) repeat(3, minmax(110px, 1fr));
+  align-items: end;
+  gap: 12px;
+  padding: 14px 0 20px;
+}
+.team-filter-field, .group-profile-edit label { display: grid; gap: 6px; min-width: 0; color: var(--color-text-muted); font-size: 12px; }
+.team-task-filters input, .team-task-filters select, .group-profile-edit input, .group-profile-edit textarea {
+  width: 100%; min-width: 0; padding: 9px 10px; color: var(--color-text);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px;
+}
+.team-task-search { display: flex; align-items: center; gap: 4px; }
+.team-task-filters select { text-overflow: ellipsis; }
+.clear-task-due { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 8px; background: transparent; color: var(--color-danger); cursor: pointer; }
+.group-profile-edit { display: grid; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--color-divider); }
+.group-profile-edit h4 { margin: 0; }
+.group-profile-edit button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; background: var(--color-brand-soft); color: var(--color-text); border-radius: 6px; cursor: pointer; }
+.group-profile-edit textarea { resize: vertical; }
+.my-collaborations { width: 100%; }
+.collaboration-work-row { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; padding: 18px 6px; text-align: left; background: transparent; color: var(--color-text); border-bottom: 1px solid var(--color-divider); cursor: pointer; }
+.collaboration-work-row:hover { background: var(--color-surface-soft); }
+.collaboration-work-row > svg { flex-shrink: 0; color: var(--color-info); }
+.collaboration-work-copy { display: grid; gap: 6px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.collaboration-work-copy strong { font-size: 14px; font-weight: 600; }
+.collaboration-work-copy small { color: var(--color-text-muted); font-size: 12px; }
+.collaboration-work-meta { display: grid; gap: 8px; color: var(--color-text-muted); font-size: 12px; }
+.collaboration-work-meta > span { display: flex; align-items: center; gap: 5px; }
+.collaboration-pagination { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 20px; font-size: 13px; }
+.collaboration-pagination button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--color-border); background: var(--color-surface); border-radius: 6px; cursor: pointer; }
+.focused-step { outline: 2px solid var(--color-info); outline-offset: -2px; background: var(--color-info-soft); scroll-margin: 24px; }
+.complete-task-dialog .delete-confirm-button { background: var(--color-brand); }
+.collaboration-board { height: 100dvh; min-height: 0; overflow: hidden; }
+.collaboration-board .board-header, .collaboration-board .board-summary { width: 100%; max-width: none; flex-shrink: 0; }
+.collaboration-board .board-header { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.collaboration-list-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #b9cbd7 transparent; }
+.my-collaborations { overflow: hidden; background: #ffffffd9; border: 1px solid #fff; border-radius: 8px; box-shadow: var(--glass-shadow); }
+.collaboration-work-row { padding-inline: 16px; transition: background 180ms, color 180ms; }
+.collaboration-work-row > svg:last-child { transition: transform 260ms var(--motion-spring); }
+.collaboration-work-row:hover > svg:last-child { transform: translateX(3px); }
+.collaboration-work-copy > strong { line-height: 1.6; }
+.collaboration-pagination { flex-shrink: 0; padding-top: 10px; }
+.glass-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 9px; width: 100%; min-width: 0; min-height: 38px; padding: 8px 11px; color: #617b8a; background: var(--glass-surface); border: 1px solid #fff; border-radius: 6px; box-shadow: var(--shadow-control); text-align: left; font-size: 12px; cursor: pointer; }
+.glass-select-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glass-select-trigger > svg { flex-shrink: 0; color: #90a8b7; transition: transform 260ms var(--motion-spring); }
+.glass-select-trigger.open { background: #f8fdff; border-color: #b7d0df; box-shadow: 0 0 0 3px #b7d0df24, var(--shadow-control); }
+.glass-select-trigger.open > svg { transform: rotate(180deg); }
+.glass-select-trigger:disabled { opacity: .55; cursor: default; }
+.glass-select-menu { z-index: 60; overflow-y: auto; padding: 6px; background: var(--glass-elevated); border: 1px solid #fff; border-radius: 8px; box-shadow: var(--shadow-popover), inset 0 1px 0 #fff; backdrop-filter: blur(30px) saturate(1.4); transform-origin: var(--popover-origin, top right); outline: none; scrollbar-width: thin; }
+.glass-select-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 39px; padding: 9px 11px; border-radius: 5px; color: #728996; cursor: pointer; }
+.glass-select-option > span { display: grid; gap: 4px; min-width: 0; }
+.glass-select-option strong { font-size: 12px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.glass-select-option small { color: #91a5b0; font-size: 10px; }
+.glass-select-option.highlighted { background: #e8f2f8b3; }
+.glass-select-option.selected { color: #3e6b82; background: #e4f0f6; }
+.glass-select-option > svg { flex-shrink: 0; }
+.glass-option-enter-active, .glass-option-leave-active { transition: transform 260ms var(--motion-spring), opacity 180ms; }
+.glass-option-enter-from, .glass-option-leave-to { opacity: 0; transform: translateY(-3px) scale(.96); }
+.page-size-select:has(.glass-select-trigger) { min-width: 125px; }
+.page-size-select .glass-select-trigger { min-height: 32px; padding-block: 5px; }
+@media (prefers-reduced-motion: reduce) {
+  .glass-option-enter-active, .glass-option-leave-active, .glass-select-trigger > svg, .collaboration-work-row > svg:last-child { transition: none; }
+}
+@media (max-width: 900px) {
+  .team-task-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .team-task-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .team-task-search, .team-filter-field:last-child { grid-column: 1 / -1; }
+  .collaboration-work-row { flex-wrap: wrap; gap: 10px; }
+  .collaboration-work-copy { flex-basis: calc(100% - 50px); }
+  .collaboration-work-meta { margin-left: 28px; flex: 1; }
+}

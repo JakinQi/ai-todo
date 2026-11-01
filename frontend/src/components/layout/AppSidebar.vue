@@ -94,13 +94,15 @@ const emit = defineEmits([
           v-for="view in views"
           :key="view.key"
           type="button"
+          :aria-label="view.label"
+          :title="view.label"
           :class="{ active: !selectedGroup && activeView === view.key }"
           :aria-current="!selectedGroup && activeView === view.key ? 'page' : undefined"
           @click="emit('select-view', view.key)"
         >
           <component :is="view.icon" :size="18" />
           <span>{{ view.label }}</span>
-          <em>{{ view.count }}</em>
+          <em v-if="view.count != null">{{ view.count }}</em>
         </button>
       </nav>
 
@@ -161,6 +163,7 @@ const emit = defineEmits([
           </button>
         </div>
       </section>
+
     </div>
 
     <div class="sidebar-footer">

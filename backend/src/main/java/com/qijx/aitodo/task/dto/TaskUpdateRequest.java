@@ -16,4 +16,6 @@ public class TaskUpdateRequest {
     private String priority;
 
     private LocalDateTime dueAt;
+
+    private Boolean clearDueAt;
 }

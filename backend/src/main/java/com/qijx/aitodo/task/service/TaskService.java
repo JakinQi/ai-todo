@@ -13,6 +13,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.qijx.aitodo.common.dto.TaskCompletionPreview;
+import com.qijx.aitodo.task.entity.TaskStep;
+import com.qijx.aitodo.task.mapper.TaskStepMapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import com.qijx.aitodo.task.dto.TaskCreateRequest;
@@ -30,6 +34,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 @Service
 public class TaskService {
     private final TaskMapper taskMapper;
+    private final TaskStepMapper taskStepMapper;
     private static final String TASK_STATS_CACHE_KEY_PREFIX = "task:stats:";
     private static final Duration TASK_STATS_CACHE_TTL = Duration.ofMinutes(1);
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskService.class);
@@ -39,10 +44,12 @@ public class TaskService {
 
     public TaskService(
         TaskMapper taskMapper,
-        StringRedisTemplate stringRedisTemplate
+        StringRedisTemplate stringRedisTemplate,
+        TaskStepMapper taskStepMapper
     ){
         this.taskMapper = taskMapper;
         this.stringRedisTemplate = stringRedisTemplate;
+        this.taskStepMapper = taskStepMapper;
     }
 
     public TaskResponse createTask(Long userId, TaskCreateRequest request){
@@ -131,6 +138,9 @@ public class TaskService {
     }
 
     public TaskResponse updateTask(Long userId, Long taskId, TaskUpdateRequest request){
+        if (Boolean.TRUE.equals(request.getClearDueAt()) && request.getDueAt() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能同时设置和清除截止时间");
+        }
         Task task = taskMapper.selectOne(
             new LambdaQueryWrapper<Task>()
                     .eq(Task::getId, taskId)
@@ -156,17 +166,33 @@ public class TaskService {
             task.setPriority(resolvePriority(request.getPriority()));
         }
 
-        if(request.getDueAt() != null){
+        if (Boolean.TRUE.equals(request.getClearDueAt())) {
+            task.setDueAt(null);
+        } else if(request.getDueAt() != null){
             task.setDueAt(request.getDueAt());
         }
 
         task.setUpdatedAt(LocalDateTime.now());
 
-        taskMapper.updateById(task);
+        LambdaUpdateWrapper<Task> update = new LambdaUpdateWrapper<Task>()
+            .eq(Task::getId, taskId).eq(Task::getUserId, userId);
+        if (Boolean.TRUE.equals(request.getClearDueAt())) {
+            update.set(Task::getDueAt, null);
+        }
+        if (taskMapper.update(task, update) != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "任务更新失败，请刷新后重试");
+        }
 
         invalidateTaskStatsCache(userId);
 
         return toResponse(task);
+    }
+
+    public TaskCompletionPreview completionPreview(Long userId, Long taskId) {
+        getMyTask(userId, taskId);
+        long unfinished = taskStepMapper.selectCount(new LambdaQueryWrapper<TaskStep>()
+            .eq(TaskStep::getTaskId, taskId).eq(TaskStep::getCompleted, false));
+        return new TaskCompletionPreview(taskId, unfinished);
     }
 
     public TaskResponse updateTaskStatus(Long userId, Long taskId, TaskStatusUpdateRequest request){

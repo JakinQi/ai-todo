@@ -4,6 +4,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import com.qijx.aitodo.group.dto.GroupTaskQuery;
+import com.qijx.aitodo.common.dto.TaskCompletionPreview;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -47,9 +50,10 @@ public class GroupTaskController {
         @AuthenticationPrincipal Long userId,
         @PathVariable Long groupId,
         @RequestParam(defaultValue = "1") Long page,
-        @RequestParam(defaultValue = "10") Long size
+        @RequestParam(defaultValue = "10") Long size,
+        @ModelAttribute GroupTaskQuery query
     ){
-        return groupTaskService.listGroupTasks(userId, groupId, page, size);
+        return groupTaskService.listGroupTasks(userId, groupId, page, size, query);
     }
 
     @GetMapping("/{groupId}/tasks/{taskId}")
@@ -69,6 +73,12 @@ public class GroupTaskController {
         @Valid @RequestBody GroupTaskUpdateRequest request
     ){
         return groupTaskService.updateGroupTask(userId, groupId, taskId, request);
+    }
+
+    @GetMapping("/{groupId}/tasks/{taskId}/completion-preview")
+    public TaskCompletionPreview completionPreview(@AuthenticationPrincipal Long userId,
+            @PathVariable Long groupId, @PathVariable Long taskId) {
+        return groupTaskService.completionPreview(userId, groupId, taskId);
     }
 
     @PatchMapping("/{groupId}/tasks/{taskId}/status")

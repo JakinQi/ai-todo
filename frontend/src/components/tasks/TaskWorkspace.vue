@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useAnchoredPopover } from '../../composables/useAnchoredPopover'
 import VueDraggable from 'vuedraggable'
+import GlassSelect from '../common/GlassSelect.vue'
 import {
   Bell,
   CalendarDays,
@@ -24,6 +25,7 @@ import { formatDueAt } from '../../utils/dateTime'
 import { isTaskOverdue, priorityText, statusText } from '../../utils/tasks'
 
 defineProps({
+  statusBusy: Boolean,
   pendingInvitationCount: {
     type: Number,
     default: 0
@@ -118,10 +120,14 @@ const filterMenuRef = ref(null)
 const reminderMenuRef = ref(null)
 const filterPanelRef = ref(null)
 const reminderPanelRef = ref(null)
+const listScrollRef = ref(null)
+const workspaceBodyRef = ref(null)
 const filterStyle = useAnchoredPopover(filterOpen, filterMenuRef)
 const reminderStyle = useAnchoredPopover(reminderOpen, reminderMenuRef, 330)
 
 defineExpose({
+  isCompact: () => (workspaceBodyRef.value?.clientWidth || 0) <= 960,
+  scrollToTop: () => listScrollRef.value?.scrollTo({ top: 0 }),
   isInsideFilter: (target) => Boolean(filterMenuRef.value?.contains(target) || filterPanelRef.value?.contains(target)),
   isInsideReminder: (target) => Boolean(reminderMenuRef.value?.contains(target) || reminderPanelRef.value?.contains(target))
 })
@@ -246,6 +252,7 @@ defineExpose({
         </Transition>
         </Teleport>
       </div>
+
     </div>
 
   </header>
@@ -257,7 +264,8 @@ defineExpose({
     <span v-if="stats.overdue" class="summary-overdue"><b>{{ stats.overdue }}</b> 已逾期</span>
   </div>
 
-  <slot name="modules" />
+  <div ref="workspaceBodyRef" class="task-workspace-body">
+  <div ref="listScrollRef" class="task-workspace-scroll">
 
   <div v-if="errorMessage" class="notice error list-error" role="alert">
     <span>{{ errorMessage }}</span>
@@ -343,6 +351,7 @@ defineExpose({
                   class="task-check"
                   type="button"
                   :class="{ done: task.status === 'DONE' }"
+                  :disabled="statusBusy"
                   :aria-label="task.status === 'DONE' ? '恢复任务' : '完成任务'"
                   @click="emit('toggle-task', task)"
                 >
@@ -426,6 +435,12 @@ defineExpose({
     </section>
   </div>
 
+  </div>
+
+  <div class="task-assistant-slot"><slot name="assistant" /></div>
+  </div>
+
+  <div class="task-bottom-area">
   <div v-if="page.pages > 1 || page.total > 10" class="pagination-bar">
     <div class="page-info">
       <span>共 {{ page.total }} 条</span>
@@ -443,12 +458,8 @@ defineExpose({
       </button>
     </div>
 
-    <label class="page-size-select">
-      <span class="sr-only">每页显示数量</span>
-      <select :value="page.size" aria-label="每页显示数量" @change="emit('change-page-size', Number($event.target.value))">
-        <option v-for="size in [10, 20, 50]" :key="size" :value="size">{{ size }} 条 / 页</option>
-      </select>
-      <ChevronDown :size="15" />
-    </label>
+    <div class="page-size-select"><GlassSelect :model-value="page.size" :options="[10, 20, 50].map(size => ({ value: size, label: `${size} 条 / 页` }))" label="每页显示数量" :disabled="isLoading" @update:model-value="emit('change-page-size', $event)" /></div>
+  </div>
+  <slot name="composer" />
   </div>
 </template>

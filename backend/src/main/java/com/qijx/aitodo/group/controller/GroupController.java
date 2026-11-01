@@ -24,6 +24,7 @@ import com.qijx.aitodo.group.dto.InvitationResponse;
 import com.qijx.aitodo.group.service.GroupService;
 
 import jakarta.validation.Valid;
+import com.qijx.aitodo.group.dto.GroupUpdateRequest;
 
 @RestController
 @RequestMapping("/api/groups")
@@ -58,6 +59,12 @@ public class GroupController {
         @PathVariable Long groupId
     ) {
         return groupService.getGroupDetail(userId, groupId);
+    }
+
+    @PatchMapping("/{groupId}")
+    public GroupResponse updateGroup(@AuthenticationPrincipal Long userId, @PathVariable Long groupId,
+                                     @Valid @RequestBody GroupUpdateRequest request) {
+        return groupService.updateGroup(userId, groupId, request);
     }
 
     @GetMapping("/{groupId}/members")

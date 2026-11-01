@@ -1,0 +1,197 @@
+/* The task workspace owns its tools; navigation only switches views. */
+.todo-app {
+  --navigation-width: 232px;
+  grid-template-columns: var(--navigation-width) minmax(0, 1fr);
+}
+
+.todo-app.has-detail {
+  grid-template-columns: var(--navigation-width) minmax(0, 1fr) var(--detail-panel-width, 520px);
+}
+
+.todo-app > .sidebar { grid-column: 1; grid-row: 1; }
+.todo-app > .task-board { grid-column: 2; grid-row: 1; }
+.todo-app > .detail-panel { grid-column: 3; grid-row: 1; }
+
+.personal-board {
+  container: task-canvas / inline-size;
+  height: 100dvh;
+  min-height: 0;
+  padding: 28px 28px 16px;
+  overflow: hidden;
+}
+
+.personal-board .board-header,
+.personal-board .board-summary,
+.personal-board .task-groups,
+.personal-board .task-list,
+.personal-board .pagination-bar {
+  width: 100%;
+  max-width: none;
+}
+
+.personal-board-header {
+  grid-template-columns: minmax(160px, 1fr) minmax(0, 660px);
+  flex-shrink: 0;
+}
+
+.personal-board-header .board-tools { grid-column: 2; grid-row: 1; width: 100%; }
+.personal-board .board-summary { flex-shrink: 0; margin-top: 22px; margin-bottom: 14px; }
+.task-workspace-body { container: task-body / size; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; flex: 1; min-height: 0; }
+.task-assistant-slot { min-width: 0; min-height: 0; }
+.task-workspace-scroll { container: task-list / inline-size; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bdd0d8 transparent; padding: 0 4px 12px 0; margin-right: -4px; }
+.task-bottom-area { flex-shrink: 0; min-width: 0; padding-top: 10px; }
+.task-bottom-area .pagination-bar { min-height: 44px; margin: 0 0 9px; padding-block: 5px; box-shadow: none; background: transparent; border-color: transparent; }
+
+/* Capture stays at the bottom. Details grow above it, never over the list. */
+.task-compose-dock { overflow: hidden; background: var(--glass-surface); border: 1px solid #fff; border-radius: 8px; box-shadow: var(--glass-shadow); backdrop-filter: blur(28px) saturate(1.35); transition: box-shadow 340ms, background 340ms, border-color 340ms; }
+.task-compose-dock.expanded { background: #fcfeff; border-color: #bed5e0; box-shadow: 0 -5px 28px rgb(57 94 112 / 9%), inset 0 1px 0 #fff; }
+.task-compose-dock:focus-within { border-color: #9fbeca; }
+.dock-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.dock-details-motion { display: grid; grid-template-rows: 1fr; }
+.dock-details-clip { min-height: 0; overflow: hidden; }
+.dock-details-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #e6eef1; background: #f0f7fa; }
+.dock-details-heading > div { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.dock-heading-mark { display: grid; place-items: center; width: 27px; height: 27px; color: #729aaa; background: #fff; border-radius: 6px; }
+.dock-details-heading strong { color: #4d6c7a; font-size: 13px; font-weight: 650; }
+.dock-details-heading small { padding-left: 9px; color: #93a8b2; border-left: 1px solid #d5e3e9; font-size: 10px; }
+.dock-details-heading .icon-button { width: 28px; height: 28px; padding: 0; }
+.dock-details-scroll { max-height: min(38dvh, max(70px, calc(100dvh - 420px)), 340px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #b9cfd8 transparent; }
+.dock-details-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); gap: 26px; padding: 18px; }
+.dock-basic-fields { display: grid; gap: 14px; min-width: 0; padding-right: 25px; border-right: 1px solid #e4edf1; }
+.dock-description { display: grid; gap: 8px; min-width: 0; }
+.dock-description > span { display: flex; align-items: center; gap: 7px; color: #708993; font-size: 12px; }
+.dock-description small { margin-left: auto; color: #a4b5bd; font-size: 10px; }
+.dock-description textarea { display: block; width: 100%; min-height: 72px; max-height: 150px; resize: vertical; padding: 10px 12px; color: #45606d; background: #f9fcfd; border: 1px solid #e1eaef; border-radius: 6px; font-size: 12px; line-height: 1.7; }
+.dock-description textarea::placeholder { color: #a4b6bd; }
+.dock-choice-row { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 8px; }
+.dock-choice-row > span { color: #81969f; font-size: 11px; }
+.dock-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.dock-choices button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px; color: #8ba1aa; background: #f1f6f8; border: 1px solid transparent; border-radius: 6px; font-size: 11px; cursor: pointer; }
+.dock-choices button.active { color: #4f798a; background: #e5f0f5; border-color: #cbdfe8; }
+.dock-choices.priority-choices button.active { color: #a07853; background: #fbefdf; border-color: #efdbc2; }
+.dock-choices.priority-choices .priority-HIGH.active { color: #b16b74; background: #f9e9ec; border-color: #edcfd6; }
+.dock-choices.priority-choices .priority-LOW.active { color: #5a8a7d; background: #e8f4ef; border-color: #d2e7dd; }
+.dock-due-fields { display: grid; gap: 9px; min-width: 0; border-top: 1px solid #e6edf0; padding-top: 12px; }
+.dock-due-fields > header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dock-due-fields > header > span { display: flex; gap: 7px; align-items: center; color: #7d929d; font-size: 12px; }
+.dock-due-fields > header > small { margin-left: auto; color: #9bafb7; font-size: 10px; }
+.dock-due-fields > header > button { color: #ac8b74; background: transparent; font-size: 10px; cursor: pointer; }
+.dock-due-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.dock-due-presets button { min-height: 32px; padding: 6px; color: #87a0ac; background: #f2f7fa; border: 1px solid #e5edf1; border-radius: 6px; font-size: 11px; cursor: pointer; }
+.dock-due-presets button.active { color: #557c8e; background: #e7f2f7; border-color: #c7dfeb; }
+.dock-custom-date { display: flex; align-items: center; gap: 7px; padding: 5px 0; color: #8ba0ab; background: transparent; font-size: 11px; text-align: left; cursor: pointer; }
+.dock-custom-date > svg:last-child { margin-left: auto; transition: transform 200ms; }
+.dock-custom-date .rotated { transform: rotate(180deg); }
+.dock-steps-fields { min-width: 0; }
+.dock-steps-fields > header { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 10px; color: #7797a4; }
+.dock-steps-fields > header > strong { color: #66818f; font-size: 12px; font-weight: 600; }
+.dock-steps-fields > header > small { margin-left: auto; color: #a1b2bc; font-size: 10px; }
+.draft-step-list { display: grid; margin-bottom: 10px; }
+.draft-step-row { display: grid; grid-template-columns: 23px minmax(0, 1fr) 28px; gap: 7px; align-items: center; min-height: 42px; border-bottom: 1px solid #e7eef2; }
+.draft-step-number { display: grid; place-items: center; width: 21px; height: 21px; color: #94a4b4; background: #eef2f7; border-radius: 50%; font-size: 10px; }
+.draft-step-input { position: relative; display: flex; align-items: center; min-width: 0; }
+.draft-step-input input { width: 100%; min-width: 0; height: 34px; padding: 5px 27px 5px 7px; color: #526e7b; border: 1px solid transparent; border-radius: 5px; background: transparent; outline: none; font-size: 13px; }
+.draft-step-input > svg { position: absolute; right: 8px; color: #b2c2ca; pointer-events: none; }
+.draft-step-input input:hover { border-color: #e0eaf0; background: #fcfeff; }
+.draft-step-input input:focus { color: #335564; border-color: #a8c5d2; background: #fff; box-shadow: 0 0 0 2px #dcecf366; }
+.draft-step-row.empty input { border-color: #ebd2c9; }
+.draft-step-row > button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: #a8b4bd; background: transparent; border-radius: 5px; cursor: pointer; }
+.draft-step-row > button:hover { color: #b16b73; background: #faeef0; }
+.draft-step-add { display: grid; grid-template-columns: 16px minmax(0, 1fr) 28px; gap: 7px; align-items: center; min-height: 40px; padding: 4px 5px 4px 10px; border: 1px solid #dce7ec; border-radius: 6px; color: #91aab6; background: #fbfdfe; }
+.draft-step-add:focus-within { border-color: #a5c1cf; }
+.draft-step-add input { width: 100%; min-width: 0; height: 30px; padding: 0; color: #536f7f; border: 0; outline: none; background: transparent; font-size: 12px; }
+.draft-step-add input::placeholder { color: #a9bac2; }
+.draft-step-add button { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; border-radius: 5px; background: #7199aa; cursor: pointer; }
+.draft-step-add button:disabled { color: #b2c0c7; background: #edf3f6; cursor: default; }
+.dock-create-error { margin: 0; padding: 10px 18px; border: 0; border-radius: 0; font-size: 12px; }
+.dock-capture-row { display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 10px 12px; }
+.task-compose-dock.expanded .dock-capture-row { border-top: 1px solid #e0eaf0; background: #f5fafc; }
+.dock-capture-mark { display: grid; place-items: center; flex: 0 0 26px; color: #7199aa; }
+.dock-title-input { display: block; flex: 1; min-width: 0; }
+.dock-title-input input { width: 100%; min-width: 0; height: 38px; padding: 0; outline: none; background: transparent; border: 0; color: #3f5c6a; font-size: 14px; }
+.dock-title-input input::placeholder { color: #92a7b2; }
+.dock-title-input input:focus-visible { outline: 0; }
+.dock-details-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 7px; min-height: 36px; padding: 0 10px; color: #829da9; border: 1px solid #e3edf1; border-radius: 6px; background: #f6fafc; font-size: 11px; cursor: pointer; }
+.dock-details-toggle.active { color: #5d879b; background: #e5f1f7; border-color: #c7dde8; }
+.dock-draft-count { display: flex; gap: 4px; align-items: center; color: #9db2bc; font-size: 11px; }
+.dock-submit { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; min-height: 38px; padding: 0 14px; color: #fff; background: #426c7d; border: 1px solid #608998; border-radius: 6px; box-shadow: 0 4px 10px rgb(59 104 126 / 13%); font-size: 12px; cursor: pointer; }
+.dock-submit:disabled { color: #b9c8d0; background: #eef4f7; border-color: #e4edf2; box-shadow: none; cursor: default; }
+.composer-details-enter-active, .composer-details-leave-active { transition: grid-template-rows 340ms var(--motion-spring), opacity 240ms; }
+.composer-details-enter-from, .composer-details-leave-to { grid-template-rows: 0fr; opacity: 0; }
+
+@container task-list (max-width: 1000px) {
+  .task-title-row { flex-wrap: wrap; }
+  .task-title-row h2 { flex: 1 0 100%; max-width: 100%; }
+}
+
+@container task-canvas (max-width: 960px) {
+  .task-workspace-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .task-assistant-slot { grid-column: 1; grid-row: 1; }
+  .task-workspace-scroll { grid-column: 1; grid-row: 2; }
+}
+
+@container task-canvas (max-width: 760px) {
+  .personal-board-header { grid-template-columns: minmax(0, 1fr); }
+  .personal-board-header .board-tools { grid-column: 1; grid-row: 2; }
+  .dock-details-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .dock-basic-fields { border-right: 0; padding-right: 0; }
+  .dock-steps-fields { border-top: 1px solid #e5edf1; padding-top: 16px; }
+}
+
+@container task-list (max-width: 760px) {
+  .task-list-columns { display: none; }
+  .task-item, .completed-task-list .task-item { grid-template-columns: 36px minmax(0, 1fr); gap: 8px 12px; min-height: 110px; padding: 13px 12px; }
+  .task-leading-actions { grid-column: 1; grid-row: 1 / 4; align-self: start; }
+  .task-content { grid-column: 2; grid-row: 1; }
+  .task-title-row { flex-wrap: wrap; }
+  .task-title-row h2 { flex: 1 1 120px; max-width: 100%; white-space: normal; }
+  .task-meta { grid-column: 2; grid-row: 2; justify-self: start; }
+  .task-step-summary { grid-column: 2; grid-row: 3; width: 100%; max-width: none; justify-self: stretch; }
+}
+
+@media (min-width: 901px) and (max-width: 1240px) {
+  .todo-app { --navigation-width: 82px; }
+}
+
+@media (max-width: 900px) {
+  .todo-app, .todo-app.has-detail { display: block; }
+  .personal-board { padding: 24px 18px 12px; }
+  .personal-board-header .board-tools { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, 38px); }
+  .personal-board-header .board-tools .search-box { grid-column: 1; grid-row: 1; width: 100%; min-width: 0; }
+  .personal-board-header .reminder-menu { grid-column: 2; grid-row: 1; }
+  .personal-board-header .filter-menu { grid-column: 3; grid-row: 1; }
+  .personal-board-header .board-tools .tool-button { width: 38px; min-width: 38px; padding: 0; }
+  .personal-board-header .board-tools .tool-button > span { display: none; }
+}
+
+@media (max-width: 620px) {
+  .personal-board { padding: 20px 12px 10px; }
+  .personal-board .board-summary { margin-top: 16px; margin-bottom: 12px; gap: 7px 14px; }
+  .personal-board-header .board-tools { grid-template-columns: minmax(0, 1fr) repeat(2, 32px); gap: 4px; padding: 4px; }
+  .personal-board-header .board-tools .tool-button { width: 32px; min-width: 32px; padding: 0; }
+  .personal-board-header .search-box { min-width: 0; }
+  .dock-capture-row { gap: 7px; padding: 8px; min-height: 58px; }
+  .dock-capture-mark { flex-basis: 22px; }
+  .dock-title-input input { font-size: 13px; }
+  .dock-details-toggle { width: 34px; min-height: 34px; padding: 0; }
+  .dock-details-toggle > span, .dock-draft-count { display: none; }
+  .dock-submit { width: 36px; min-height: 36px; padding: 0; }
+  .dock-submit > span { display: none; }
+  .dock-details-grid { padding: 14px; }
+  .dock-choice-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .dock-choices button { gap: 4px; font-size: 10px; }
+}
+
+@media (max-height: 650px) {
+  .personal-board { padding-top: 14px; }
+  .personal-board .board-summary { margin-top: 12px; margin-bottom: 8px; }
+}
+
+@media (max-height: 550px) {
+  .personal-board .date-line { display: none; }
+  .personal-board .board-summary { padding-bottom: 8px; min-height: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-compose-dock, .composer-details-enter-active, .composer-details-leave-active { transition: none; }
+}

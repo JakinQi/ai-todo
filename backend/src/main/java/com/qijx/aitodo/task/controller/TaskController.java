@@ -22,6 +22,7 @@ import com.qijx.aitodo.task.dto.TaskStatsResponse;
 import com.qijx.aitodo.task.dto.TaskStatusUpdateRequest;
 import com.qijx.aitodo.task.dto.TaskUpdateRequest;
 import com.qijx.aitodo.task.service.TaskService;
+import com.qijx.aitodo.common.dto.TaskCompletionPreview;
 
 import jakarta.validation.Valid;
 
@@ -77,6 +78,11 @@ public class TaskController {
         @Valid @RequestBody TaskUpdateRequest request
     ){
         return taskService.updateTask(userId, id, request);
+    }
+
+    @GetMapping("/{id}/completion-preview")
+    public TaskCompletionPreview completionPreview(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
+        return taskService.completionPreview(userId, id);
     }
 
     @PatchMapping("/{id}/status")

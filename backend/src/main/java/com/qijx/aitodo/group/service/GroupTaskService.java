@@ -17,6 +17,10 @@ import com.qijx.aitodo.group.dto.GroupTaskPageResponse;
 import com.qijx.aitodo.group.dto.GroupTaskResponse;
 import com.qijx.aitodo.group.dto.GroupTaskStatusUpdateRequest;
 import com.qijx.aitodo.group.dto.GroupTaskUpdateRequest;
+import com.qijx.aitodo.group.dto.GroupTaskQuery;
+import com.qijx.aitodo.common.dto.TaskCompletionPreview;
+import com.qijx.aitodo.group.entity.GroupTaskStep;
+import com.qijx.aitodo.group.mapper.GroupTaskStepMapper;
 import com.qijx.aitodo.group.entity.GroupTask;
 import com.qijx.aitodo.group.entity.TaskGroup;
 import com.qijx.aitodo.group.entity.TaskGroupMember;
@@ -33,15 +37,17 @@ public class GroupTaskService {
     private final TaskGroupMemberMapper taskGroupMemberMapper;
     private final UserMapper userMapper;
     private final GroupAccessService access;
+    private final GroupTaskStepMapper steps;
 
     public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper,
                             TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper,
-                            GroupAccessService access){
+                            GroupAccessService access, GroupTaskStepMapper steps){
         this.groupTaskMapper = groupTaskMapper;
         this.taskGroupMapper = taskGroupMapper;
         this.taskGroupMemberMapper = taskGroupMemberMapper;
         this.userMapper = userMapper;
         this.access = access;
+        this.steps = steps;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -105,6 +111,10 @@ public class GroupTaskService {
     }
 
     public GroupTaskPageResponse listGroupTasks(Long userId, Long groupId, Long page, Long size){        
+        return listGroupTasks(userId, groupId, page, size, new GroupTaskQuery());
+    }
+
+    public GroupTaskPageResponse listGroupTasks(Long userId, Long groupId, Long page, Long size, GroupTaskQuery query){
         if(page == null || page < 1){
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "查询页不能小于1");
         }
@@ -117,7 +127,8 @@ public class GroupTaskService {
 
         Page<GroupTaskResponse> pageRequest = new Page<>(page, size);
 
-        Page<GroupTaskResponse> taskPage = groupTaskMapper.selectGroupTaskPage(pageRequest, groupId);
+        normalizeQuery(query, groupId);
+        Page<GroupTaskResponse> taskPage = groupTaskMapper.selectGroupTaskPage(pageRequest, groupId, query);
 
         GroupTaskPageResponse response = new GroupTaskPageResponse();
 
@@ -145,6 +156,9 @@ public class GroupTaskService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse updateGroupTask(Long userId, Long groupId, Long taskId, GroupTaskUpdateRequest request){
         access.lockActiveGroup(groupId);
+        if (Boolean.TRUE.equals(request.getClearDueAt()) && request.getDueAt() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能同时设置和清除截止时间");
+        }
         TaskGroupMember membership = findGroupMember(userId, groupId);
 
         ensureAdminOrOwner(membership);
@@ -171,7 +185,9 @@ public class GroupTaskService {
             task.setPriority(normalizedPriority);
         }
 
-        if(request.getDueAt() != null){
+        if (Boolean.TRUE.equals(request.getClearDueAt())) {
+            task.setDueAt(null);
+        } else if(request.getDueAt() != null){
             task.setDueAt(request.getDueAt());
         }
 
@@ -179,7 +195,12 @@ public class GroupTaskService {
 
         task.setUpdatedAt(now);
 
-        int updatedRows = groupTaskMapper.updateById(task);
+        LambdaUpdateWrapper<GroupTask> update = new LambdaUpdateWrapper<GroupTask>()
+            .eq(GroupTask::getId, taskId).eq(GroupTask::getGroupId, groupId);
+        if (Boolean.TRUE.equals(request.getClearDueAt())) {
+            update.set(GroupTask::getDueAt, null);
+        }
+        int updatedRows = groupTaskMapper.update(task, update);
 
         if(updatedRows != 1){
             throw new ResponseStatusException(HttpStatus.CONFLICT, "更新失败，任务状态可能已经发生变化");
@@ -282,6 +303,40 @@ public class GroupTaskService {
             return normalizedPriority;
         }else{
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务优先级不正确");
+        }
+    }
+
+    public TaskCompletionPreview completionPreview(Long userId, Long groupId, Long taskId) {
+        access.requireReadable(userId, groupId);
+        findGroupTask(groupId, taskId);
+        long unfinished = steps.selectCount(new LambdaQueryWrapper<GroupTaskStep>()
+            .eq(GroupTaskStep::getGroupTaskId, taskId).eq(GroupTaskStep::getCompleted, false));
+        return new TaskCompletionPreview(taskId, unfinished);
+    }
+
+    private void normalizeQuery(GroupTaskQuery query, Long groupId) {
+        if (query.getKeyword() != null) {
+            query.setKeyword(query.getKeyword().trim());
+        }
+        if (query.getStatus() != null && !query.getStatus().isBlank()) {
+            query.setStatus(resolveStatus(query.getStatus()));
+        } else {
+            query.setStatus(null);
+        }
+        if (query.getAssigneeFilter() == null || !java.util.List.of("ALL", "MEMBER", "UNASSIGNED", "LEFT").contains(query.getAssigneeFilter())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "负责人筛选不合法");
+        }
+        if ("MEMBER".equals(query.getAssigneeFilter())) {
+            if (query.getAssigneeId() == null || access.findMembership(query.getAssigneeId(), groupId) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择该组成员");
+            }
+        } else if (query.getAssigneeId() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "成员 ID 只能与 MEMBER 筛选一起使用");
+        }
+        if (query.getSortBy() == null || query.getSortDirection() == null
+            || !java.util.List.of("CREATED_AT", "DUE_AT", "PRIORITY").contains(query.getSortBy())
+            || !java.util.List.of("ASC", "DESC").contains(query.getSortDirection())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "排序参数不合法");
         }
     }
 

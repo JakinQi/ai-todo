@@ -13,6 +13,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.qijx.aitodo.group.dto.GroupWorkloadResponse;
 import com.qijx.aitodo.group.dto.GroupFormerResponse;
+import com.qijx.aitodo.group.dto.GroupUpdateRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.qijx.aitodo.group.dto.GroupCreateRequest;
 import com.qijx.aitodo.group.dto.GroupMemberResponse;
 import com.qijx.aitodo.group.dto.GroupMemberRoleUpdateRequest;
@@ -99,6 +101,34 @@ public class GroupService {
 
     public List<GroupResponse> listMyGroups(Long userId){
         return taskGroupMapper.selectGroupsByMemberUserId(userId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GroupResponse updateGroup(Long userId, Long groupId, GroupUpdateRequest request) {
+        TaskGroup group = access.lockActiveGroup(groupId);
+        TaskGroupMember member = access.requireMember(userId, groupId);
+        access.ensureManager(member);
+        if (request.name() == null && request.description() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请提供名称或描述");
+        }
+        if (request.name() != null) {
+            if (request.name().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "工作组名称不能为空");
+            }
+            group.setName(request.name().trim());
+        }
+        if (request.description() != null) {
+            group.setDescription(request.description().trim());
+        }
+        group.setUpdatedAt(LocalDateTime.now());
+        try {
+            if (taskGroupMapper.updateById(group) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "工作组已变化，请刷新后重试");
+            }
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该负责人已有同名工作组", exception);
+        }
+        return toGroupResponse(group, member.getRole());
     }
 
     public List<GroupResponse> listArchivedGroups(Long userId) {

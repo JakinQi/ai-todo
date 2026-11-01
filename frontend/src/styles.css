@@ -11,6 +11,8 @@
 @import './styles/task-creation.css';
 @import './styles/responsive.css';
 @import './styles/muse.css';
-@import './styles/modules.css';
+@import './styles/workbench.css';
+@import './styles/assistant-card.css';
 @import './styles/wheel.css';
 @import './styles/collaboration.css';
+@import './styles/collaboration-work.css';

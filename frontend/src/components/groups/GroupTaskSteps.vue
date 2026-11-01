@@ -1,11 +1,11 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, ListChecks, Pencil, Plus, RefreshCw, Save, Trash2, X } from '@lucide/vue'
 import MemberPicker from '../common/MemberPicker.vue'
 import ConfirmationDialog from '../common/ConfirmationDialog.vue'
 import { listGroupTaskSteps, createGroupTaskStep, updateGroupTaskStep, assignGroupTaskStep, completeGroupTaskStep, deleteGroupTaskStep } from '../../services/groupLifecycle'
 
-const props = defineProps({ groupId: { required: true }, task: { type: Object, required: true }, userId: { required: true }, members: { type: Array, default: () => [] }, canManage: Boolean, readonly: Boolean })
+const props = defineProps({ groupId: { required: true }, task: { type: Object, required: true }, userId: { required: true }, members: { type: Array, default: () => [] }, canManage: Boolean, readonly: Boolean, focusStepId: { type: [String, Number], default: null } })
 const steps = ref([])
 const loading = ref(false)
 const pending = ref(false)
@@ -16,6 +16,7 @@ const editing = ref(null)
 const editTitle = ref('')
 const editOrder = ref(0)
 const deleting = ref(null)
+const root = ref(null)
 let requestId = 0
 const completed = computed(() => steps.value.filter(step => step.completed).length)
 const progress = computed(() => steps.value.length ? Math.round(completed.value / steps.value.length * 100) : 0)
@@ -25,7 +26,13 @@ async function load() {
   const id = ++requestId
   loading.value = true
   error.value = ''
-  try { const result = await listGroupTaskSteps(props.groupId, props.task.id); if (id === requestId) steps.value = result }
+  try {
+    const result = await listGroupTaskSteps(props.groupId, props.task.id)
+    if (id === requestId) {
+      steps.value = result
+      await focusRequestedStep()
+    }
+  }
   catch (e) { if (id === requestId) error.value = e.message }
   finally { if (id === requestId) loading.value = false }
 }
@@ -50,16 +57,25 @@ function save(step) {
   if (!editTitle.value.trim() || !Number.isInteger(editOrder.value) || editOrder.value < 0) return
   void mutate(async (g, t) => { await updateGroupTaskStep(g, t, step.id, { title: editTitle.value.trim(), stepOrder: editOrder.value }); editing.value = null })
 }
+async function focusRequestedStep() {
+  await nextTick()
+  if (props.focusStepId == null) return
+  const step = root.value?.querySelector(`[id="team-step-${props.focusStepId}"]`)
+  step?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  step?.focus({ preventScroll: true })
+}
+watch(() => props.focusStepId, focusRequestedStep)
+onBeforeUnmount(() => { requestId++ })
 watch([() => props.groupId, () => props.task.id], () => { steps.value = []; editing.value = null; deleting.value = null; title.value = ''; void load() }, { immediate: true })
 </script>
 <template>
-  <section class="team-steps">
+  <section ref="root" class="team-steps">
     <header><span><ListChecks :size="17" /><strong>执行步骤</strong></span><small>{{ completed }} / {{ steps.length }} 已完成 · {{ progress }}%</small></header>
     <div class="team-step-progress" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100" aria-label="团队任务步骤进度"><span :style="{ width: `${progress}%` }"></span></div>
     <p v-if="error" class="notice error" role="alert">{{ error }}<button type="button" @click="load">重试</button></p>
     <p v-if="loading" class="team-step-empty">正在读取步骤…</p>
     <p v-else-if="!steps.length" class="team-step-empty">{{ canManage && !readonly ? '还没有步骤，添加第一步吧。' : '暂无执行步骤' }}</p>
-    <article v-for="step in steps" :key="step.id" class="team-step-row">
+    <article v-for="step in steps" :id="`team-step-${step.id}`" :key="step.id" class="team-step-row" tabindex="-1" :class="{ 'focused-step': String(focusStepId) === String(step.id) }">
       <button class="task-check" :class="{ done: step.completed }" type="button" :disabled="pending || !canToggle(step)" :aria-label="`${step.completed ? '重新打开' : '完成'}步骤 ${step.title}`" @click="mutate((g,t) => completeGroupTaskStep(g,t,step.id,!step.completed))"><Check v-if="step.completed" :size="13" /></button>
       <div class="team-step-content">
         <template v-if="editing === step.id"><input v-model="editTitle" maxlength="100" aria-label="步骤标题" @keydown.enter.stop.prevent="save(step)" /><label class="step-order-label">顺序<input v-model.number="editOrder" type="number" min="0" step="1" aria-label="步骤顺序" /></label></template>

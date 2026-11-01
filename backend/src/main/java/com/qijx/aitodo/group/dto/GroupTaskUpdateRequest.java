@@ -16,4 +16,6 @@ public class GroupTaskUpdateRequest {
     private String priority;
 
     private LocalDateTime dueAt;
+
+    private Boolean clearDueAt;
 }

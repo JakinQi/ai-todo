@@ -1,13 +1,18 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { Archive, ArrowRightLeft, Check, RefreshCw, UserMinus, UserPlus, X } from '@lucide/vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { Archive, ArrowRightLeft, Check, RefreshCw, Save, UserMinus, UserPlus, X } from '@lucide/vue'
 import ConfirmationDialog from '../common/ConfirmationDialog.vue'
 import GroupWorkloadDialog from './GroupWorkloadDialog.vue'
-import { createGroupInvitation } from '../../services/api'
+import { createGroupInvitation, updateGroup } from '../../services/api'
 import { archiveGroup, proposeOwnershipTransfer, getDeparturePreview, removeGroupMember, listPendingRejoinRequests, listFormerMembers, getRecoveryCandidates, approveRejoinRequest, rejectRejoinRequest, cancelGroupInvitation } from '../../services/groupLifecycle'
 
 const props = defineProps({ group: { type: Object, required: true }, members: { type: Array, default: () => [] }, userId: { required: true } })
-const emit = defineEmits(['changed', 'archived'])
+const emit = defineEmits(['changed', 'archived', 'updated'])
+const profile = reactive({ name: '', description: '' })
+watch(() => [props.group.id, props.group.name, props.group.description], () => {
+  profile.name = props.group.name || ''
+  profile.description = props.group.description || ''
+}, { immediate: true })
 const requests = ref([])
 const former = ref([])
 const loading = ref(false)
@@ -51,6 +56,16 @@ async function run(actionFn) {
   catch (e) { error.value = e.message }
   finally { pending.value = false }
 }
+function saveProfile() {
+  if (!profile.name.trim() || props.group.status === 'ARCHIVED') return
+  const groupId = props.group.id
+  void run(async () => {
+    const updated = await updateGroup(groupId, { name: profile.name.trim(), description: profile.description.trim() })
+    if (props.group.id !== groupId) return
+    emit('updated', updated)
+    message.value = '工作组资料已更新。'
+  })
+}
 function confirmWorkload(selection) {
   const current = action.value
   void run(async () => {
@@ -93,6 +108,12 @@ watch(() => props.group.id, () => { requests.value = []; former.value = []; acti
     <header class="lifecycle-section-heading"><h3>协作管理</h3><button type="button" :disabled="pending || loading" aria-label="刷新协作管理" @click="load"><RefreshCw :size="15" /></button></header>
     <p v-if="error && !action && !confirm" class="notice error" role="alert">{{ error }}</p><p v-if="message" class="lifecycle-success"><Check :size="14" />{{ message }}</p>
     <p v-if="loading" class="lifecycle-empty">正在读取协作状态…</p>
+    <form class="group-profile-edit" @submit.prevent="saveProfile">
+      <h4>工作组资料</h4>
+      <label>名称<input v-model="profile.name" required maxlength="100" :disabled="pending" aria-label="工作组名称" /></label>
+      <label>描述<textarea v-model="profile.description" maxlength="500" rows="3" :disabled="pending" aria-label="工作组描述"></textarea></label>
+      <button type="submit" :disabled="pending || !profile.name.trim()"><Save :size="14" />保存资料</button>
+    </form>
     <section><h4>重新加入申请 · {{ requests.length }}</h4><div v-for="request in requests" :key="request.id" class="lifecycle-row"><div><strong>{{ memberName(request.userId) }}</strong><small>申请重新加入工作组</small></div><button type="button" :disabled="pending" @click="ask('reject', null, request)">拒绝</button><button type="button" :disabled="pending" @click="preview('approve', { userId: request.userId, username: memberName(request.userId) }, request)">审阅事项并批准</button></div><p v-if="!requests.length" class="lifecycle-empty">暂无待处理申请</p></section>
     <section><h4>成员权限与离组</h4><div v-for="member in members.filter(canRemove)" :key="member.userId" class="lifecycle-row"><div><strong>{{ member.username }}</strong><small>{{ member.role === 'ADMIN' ? '管理员' : '成员' }}</small></div><button v-if="owner" type="button" :disabled="pending" @click="ask('transfer', member)"><ArrowRightLeft :size="13" />转让负责人</button><button class="lifecycle-danger" type="button" :disabled="pending" @click="preview('remove', member)"><UserMinus :size="13" />移除</button></div></section>
     <section><h4>历史成员 · {{ former.length }}</h4><div v-for="member in former" :key="member.userId" class="lifecycle-row"><div><strong>{{ member.username }}</strong><small>{{ member.status === 'REMOVED' ? '已移除' : '已退出' }}</small></div><button type="button" :disabled="pending" @click="preview('invite', member)"><UserPlus :size="13" />重新邀请</button></div><p v-if="!former.length" class="lifecycle-empty">暂无历史成员</p></section>

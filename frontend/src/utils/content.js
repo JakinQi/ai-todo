@@ -53,6 +53,16 @@ export function parseAdvice(content) {
   return blocks
 }
 
+export function advicePreview(content, limit = 2) {
+  const blocks = parseAdvice(content)
+  const items = blocks.filter(block => block.items?.length).flatMap(block => block.items)
+  if (items.length) return items.slice(0, limit)
+
+  const paragraphs = blocks.filter(block => block.type === 'paragraph' && !/[：:]$/.test(block.text))
+  return (paragraphs.length ? paragraphs : blocks.filter(block => block.text))
+    .slice(0, limit).map(block => block.text)
+}
+
 function cleanAdviceText(text) {
   return text
     .replace(/\*\*(.*?)\*\*/g, '$1')

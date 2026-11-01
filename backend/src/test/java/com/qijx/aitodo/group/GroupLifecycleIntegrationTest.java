@@ -41,9 +41,20 @@ class GroupLifecycleIntegrationTest {
     @Configuration
     @EnableTransactionManagement
     @ComponentScan("com.qijx.aitodo.group")
-    @MapperScan({"com.qijx.aitodo.group.mapper", "com.qijx.aitodo.user.mapper"})
+    @MapperScan({"com.qijx.aitodo.group.mapper", "com.qijx.aitodo.user.mapper", "com.qijx.aitodo.task.mapper"})
     @Import(MybatisPlusConfig.class)
     static class Config {
+        @Bean
+        com.qijx.aitodo.task.service.TaskService personalTasks(com.qijx.aitodo.task.mapper.TaskMapper tasks,
+                com.qijx.aitodo.task.mapper.TaskStepMapper steps) {
+            var redis = new org.springframework.data.redis.core.StringRedisTemplate() {
+                @Override
+                public Boolean delete(String key) {
+                    return true;
+                }
+            };
+            return new com.qijx.aitodo.task.service.TaskService(tasks, redis, steps);
+        }
         @Bean
         DataSource dataSource() {
             JdbcDataSource source = new JdbcDataSource();
@@ -74,6 +85,10 @@ class GroupLifecycleIntegrationTest {
 
     @Autowired GroupService groups;
     @Autowired GroupTaskService tasks;
+    @Autowired GroupCollaborationService collaborations;
+    @Autowired com.qijx.aitodo.task.service.TaskService personalTasks;
+    @Autowired com.qijx.aitodo.task.mapper.TaskMapper personalTaskMapper;
+    @Autowired com.qijx.aitodo.task.mapper.TaskStepMapper personalStepMapper;
     @Autowired GroupTaskStepService steps;
     @Autowired GroupRejoinService rejoins;
     @Autowired GroupInvitationService invitations;
@@ -86,6 +101,7 @@ class GroupLifecycleIntegrationTest {
     @Autowired TaskGroupMemberMapper memberMapper;
     @Autowired GroupRejoinRequestMapper requestMapper;
     @Autowired GroupTaskController taskController;
+    @Autowired GroupCollaborationController collaborationController;
     @Autowired GroupTaskStepController stepController;
     @Autowired GroupLifecycleController lifecycleController;
     @Autowired GroupController groupController;
@@ -96,7 +112,7 @@ class GroupLifecycleIntegrationTest {
     @BeforeEach
     void setup() {
         for (String table : List.of("group_notifications", "group_ownership_transfers", "group_rejoin_requests",
-                "task_group_invitations", "group_task_steps", "group_tasks", "task_group_members", "task_groups", "users")) {
+                "task_group_invitations", "group_task_steps", "group_tasks", "task_group_members", "task_groups", "task_steps", "tasks", "users")) {
             jdbc.update("DELETE FROM " + table);
         }
         for (long id = 1; id <= 5; id++) {
@@ -516,6 +532,172 @@ class GroupLifecycleIntegrationTest {
             .andExpect(status().isNotFound());
         mvc.perform(get("/api/groups/" + groupId + "/tasks/" + task.getId() + "/steps"))
             .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void personalAndGroupDeadlineCanBeClearedWithoutTreatingOmissionAsClear() {
+        LocalDateTime due = LocalDateTime.of(2026, 12, 5, 18, 0);
+        var create = new com.qijx.aitodo.task.dto.TaskCreateRequest();
+        create.setTitle("personal");
+        create.setDueAt(due);
+        Long personalId = personalTasks.createTask(1L, create).getId();
+        var personalUpdate = new com.qijx.aitodo.task.dto.TaskUpdateRequest();
+        personalUpdate.setDescription("keep deadline");
+        personalTasks.updateTask(1L, personalId, personalUpdate);
+        assertEquals(due, personalTaskMapper.selectById(personalId).getDueAt());
+        personalUpdate.setClearDueAt(true);
+        assertNull(personalTasks.updateTask(1L, personalId, personalUpdate).getDueAt());
+        assertNull(personalTaskMapper.selectById(personalId).getDueAt());
+        personalUpdate.setDueAt(due);
+        error(400, () -> personalTasks.updateTask(1L, personalId, personalUpdate));
+        personalUpdate.setClearDueAt(false);
+        error(404, () -> personalTasks.updateTask(2L, personalId, personalUpdate));
+
+        GroupTaskCreateRequest groupCreate = taskRequest(3L, "group");
+        groupCreate.setDueAt(due);
+        Long taskId = tasks.createGroupTask(1L, groupId, groupCreate).getId();
+        GroupTaskUpdateRequest groupUpdate = new GroupTaskUpdateRequest();
+        groupUpdate.setDescription("keep deadline");
+        tasks.updateGroupTask(1L, groupId, taskId, groupUpdate);
+        assertEquals(due, taskMapper.selectById(taskId).getDueAt());
+        groupUpdate.setClearDueAt(true);
+        assertNull(tasks.updateGroupTask(1L, groupId, taskId, groupUpdate).getDueAt());
+        assertNull(taskMapper.selectById(taskId).getDueAt());
+        groupUpdate.setDueAt(due);
+        error(400, () -> tasks.updateGroupTask(1L, groupId, taskId, groupUpdate));
+    }
+
+    @Test
+    void groupSearchFiltersAndOrderingAreAppliedBeforePagination() {
+        GroupTaskResponse left = task(3L, "review departed");
+        GroupTaskResponse unassigned = task(null, "review unassigned");
+        GroupTaskResponse active = task(4L, "active task");
+        groups.leaveGroup(3L, groupId);
+        GroupTaskQuery query = new GroupTaskQuery();
+        query.setAssigneeFilter("LEFT");
+        query.setKeyword("review");
+        assertEquals(left.getId(), tasks.listGroupTasks(1L, groupId, 1L, 10L, query).getRecords().get(0).getId());
+        query.setAssigneeFilter("UNASSIGNED");
+        assertEquals(unassigned.getId(), tasks.listGroupTasks(1L, groupId, 1L, 10L, query).getRecords().get(0).getId());
+        query.setKeyword("");
+        query.setAssigneeFilter("MEMBER");
+        query.setAssigneeId(4L);
+        assertEquals(active.getId(), tasks.listGroupTasks(1L, groupId, 1L, 10L, query).getRecords().get(0).getId());
+        query.setStatus("DONE");
+        assertEquals(0, tasks.listGroupTasks(1L, groupId, 1L, 10L, query).getTotal());
+        query = new GroupTaskQuery();
+        query.setSortBy("PRIORITY");
+        GroupTaskUpdateRequest update = new GroupTaskUpdateRequest();
+        update.setPriority("HIGH");
+        update.setDueAt(LocalDateTime.of(2026, 12, 1, 12, 0));
+        tasks.updateGroupTask(1L, groupId, active.getId(), update);
+        assertEquals(active.getId(), tasks.listGroupTasks(1L, groupId, 1L, 1L, query).getRecords().get(0).getId());
+        assertEquals(3, tasks.listGroupTasks(1L, groupId, 1L, 1L, query).getTotal());
+        query.setSortBy("DUE_AT");
+        query.setSortDirection("ASC");
+        assertEquals(active.getId(), tasks.listGroupTasks(1L, groupId, 1L, 10L, query).getRecords().get(0).getId());
+        GroupTaskQuery invalid = new GroupTaskQuery();
+        invalid.setSortBy("title; DROP TABLE users");
+        error(400, () -> tasks.listGroupTasks(1L, groupId, 1L, 10L, invalid));
+    }
+
+    @Test
+    void myCollaborationsIncludeIndependentStepsAndExcludeFormerAndArchivedGroups() {
+        GroupTaskResponse task = task(3L, "mine");
+        GroupTaskResponse other = task(4L, "someone else's task");
+        step(other.getId(), 3L, "my step");
+        tasks.updateGroupTaskStatus(1L, groupId, other.getId(), statusRequest("DONE"));
+        assertEquals(2, collaborations.listMine(3L, 1, 20).total());
+        var item = collaborations.listMine(3L, 1, 20).records().stream()
+            .filter(row -> "STEP".equals(row.getKind())).findFirst().orElseThrow();
+        assertEquals("DONE", item.getTaskStatus());
+        assertEquals(other.getId(), item.getTaskId());
+        assertEquals("team", item.getGroupName());
+        assertEquals(2, collaborations.listMine(3L, 1, 1).pages());
+        groups.leaveGroup(3L, groupId);
+        assertEquals(0, collaborations.listMine(3L, 1, 20).total());
+        assertEquals(3L, taskMapper.selectById(task.getId()).getAssigneeId());
+        lifecycle.archive(1L, groupId);
+        assertEquals(0, collaborations.listMine(4L, 1, 20).total());
+    }
+
+    @Test
+    void groupProfileUpdateHonorsRolesUniquenessAndArchiveState() {
+        error(403, () -> groups.updateGroup(3L, groupId, new GroupUpdateRequest("no", null)));
+        assertEquals("updated", groups.updateGroup(2L, groupId, new GroupUpdateRequest("updated", "description")).getName());
+        error(400, () -> groups.updateGroup(1L, groupId, new GroupUpdateRequest("   ", null)));
+        assertEquals("", groups.updateGroup(1L, groupId, new GroupUpdateRequest(null, "")).getDescription());
+        GroupCreateRequest duplicate = new GroupCreateRequest();
+        duplicate.setName("other");
+        groups.createGroup(1L, duplicate);
+        error(409, () -> groups.updateGroup(2L, groupId, new GroupUpdateRequest("other", null)));
+        assertEquals("updated", groupMapper.selectById(groupId).getName());
+        lifecycle.archive(1L, groupId);
+        error(409, () -> groups.updateGroup(1L, groupId, new GroupUpdateRequest("no", null)));
+    }
+
+    @Test
+    void taskCompletionAndReopeningNeverChangeStepStatus() {
+        GroupTaskResponse task = task(3L, "task");
+        GroupTaskStepResponse step = step(task.getId(), 3L, "unfinished");
+        assertEquals(1, tasks.completionPreview(3L, groupId, task.getId()).unfinishedStepCount());
+        tasks.updateGroupTaskStatus(3L, groupId, task.getId(), statusRequest("DONE"));
+        assertFalse(stepMapper.selectById(step.getId()).getCompleted());
+        tasks.updateGroupTaskStatus(3L, groupId, task.getId(), statusRequest("IN_PROGRESS"));
+        assertFalse(stepMapper.selectById(step.getId()).getCompleted());
+
+        var create = new com.qijx.aitodo.task.dto.TaskCreateRequest();
+        create.setTitle("personal");
+        Long personalId = personalTasks.createTask(1L, create).getId();
+        var personalStep = new com.qijx.aitodo.task.entity.TaskStep();
+        personalStep.setTaskId(personalId);
+        personalStep.setTitle("unfinished");
+        personalStep.setCompleted(false);
+        personalStep.setCreatedAt(LocalDateTime.now());
+        personalStep.setUpdatedAt(LocalDateTime.now());
+        personalStepMapper.insert(personalStep);
+        assertEquals(1, personalTasks.completionPreview(1L, personalId).unfinishedStepCount());
+        var status = new com.qijx.aitodo.task.dto.TaskStatusUpdateRequest();
+        status.setStatus("DONE");
+        personalTasks.updateTaskStatus(1L, personalId, status);
+        status.setStatus("IN_PROGRESS");
+        personalTasks.updateTaskStatus(1L, personalId, status);
+        assertFalse(personalStepMapper.selectById(personalStep.getId()).getCompleted());
+        error(404, () -> personalTasks.completionPreview(2L, personalId));
+    }
+
+    @Test
+    void httpContractsBindDeadlineClearFiltersCollaborationsAndGroupProfile() throws Exception {
+        var personalController = new com.qijx.aitodo.task.controller.TaskController(personalTasks);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(taskController, groupController,
+                collaborationController, personalController)
+            .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        GroupTaskResponse assigned = task(3L, "filter this task");
+        identity(3L);
+        mvc.perform(get("/api/group-collaborations/me")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.total").value(1));
+        groups.leaveGroup(3L, groupId);
+        mvc.perform(get("/api/group-collaborations/me")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.total").value(0));
+        identity(1L);
+        mvc.perform(get("/api/groups/" + groupId + "/tasks")
+            .param("keyword", "filter").param("assigneeFilter", "LEFT").param("sortBy", "DUE_AT")
+            .param("sortDirection", "ASC"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.records[0].id").value(assigned.getId()));
+        mvc.perform(patch("/api/groups/" + groupId).contentType("application/json")
+            .content("{\"name\":\"HTTP name\",\"description\":\"HTTP description\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("HTTP name"));
+        var create = new com.qijx.aitodo.task.dto.TaskCreateRequest();
+        create.setTitle("HTTP personal");
+        create.setDueAt(LocalDateTime.of(2026, 12, 5, 12, 0));
+        Long personalId = personalTasks.createTask(1L, create).getId();
+        mvc.perform(patch("/api/tasks/" + personalId).contentType("application/json")
+            .content("{\"clearDueAt\":true}"))
+            .andExpect(status().isOk());
+        assertNull(personalTaskMapper.selectById(personalId).getDueAt());
+        mvc.perform(patch("/api/tasks/" + personalId).contentType("application/json")
+            .content("{\"clearDueAt\":true,\"dueAt\":\"2026-12-05T12:00:00\"}"))
+            .andExpect(status().isBadRequest());
     }
 
     private void identity(Long userId) {

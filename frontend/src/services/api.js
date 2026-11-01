@@ -320,17 +320,37 @@ export function createGroupTask(groupId, payload) {
   })
 }
 
-export function listGroupTasks(groupId, page = 1, size = 10) {
+export function listGroupTasks(groupId, page = 1, size = 10, filters = {}) {
   const params = new URLSearchParams({
     page: String(page),
     size: String(size)
   })
+
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== '' && value != null) params.set(key, String(value))
+  }
 
   return request(`/groups/${groupId}/tasks?${params.toString()}`)
 }
 
 export function getGroupTask(groupId, taskId) {
   return request(`/groups/${groupId}/tasks/${taskId}`)
+}
+
+export function updateGroup(groupId, payload) {
+  return request(`/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify(payload) })
+}
+
+export function getTaskCompletionPreview(taskId) {
+  return request(`/tasks/${taskId}/completion-preview`)
+}
+
+export function getGroupTaskCompletionPreview(groupId, taskId) {
+  return request(`/groups/${groupId}/tasks/${taskId}/completion-preview`)
+}
+
+export function listMyCollaborations(page = 1, size = 20) {
+  return request(`/group-collaborations/me?${new URLSearchParams({ page, size })}`)
 }
 
 export function updateGroupTask(groupId, taskId, payload) {

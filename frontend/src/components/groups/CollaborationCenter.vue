@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Archive, ArrowRight, ArrowRightLeft, Bell, Check, History, RefreshCw, UserPlus, X } from '@lucide/vue'
 import { getGroup } from '../../services/api'
 import { listArchivedGroups, listFormerGroups, listGroupNotifications, markGroupNotificationRead, listMyTransfers, listMyRejoinRequests, applyToRejoin, acceptOwnershipTransfer, rejectOwnershipTransfer } from '../../services/groupLifecycle'
@@ -18,6 +18,7 @@ const rejoins = ref([])
 const loading = ref(false)
 const pending = ref(false)
 const error = ref('')
+const loadErrors = reactive({ messages: '', former: '', archived: '', transfers: '', rejoins: '' })
 const message = ref('')
 const more = ref(false)
 const confirmation = ref(null)
@@ -28,19 +29,36 @@ const tabs = [{ key: 'messages', label: '动态通知', icon: Bell }, { key: 're
 const unread = computed(() => notifications.value.filter(item => !item.readAt).length)
 const groupName = id => [...props.groups, ...former.value, ...archived.value].find(group => String(group.id) === String(id))?.name || `工作组 #${id}`
 const statusText = status => ({ PENDING: '待处理', APPROVED: '已批准', ACCEPTED: '已接受', REJECTED: '已拒绝', CANCELLED: '已取消' }[status] || status)
+const tabError = computed(() => tab.value === 'requests'
+  ? [loadErrors.transfers, loadErrors.rejoins].filter(Boolean).join('；')
+  : loadErrors[tab.value])
 function snapshot(notification) { try { return JSON.parse(notification.payload || '{}') } catch { return {} } }
 
 async function load() {
   const id = ++generation
   loading.value = true
   error.value = ''
-  try {
-    const values = await Promise.all([listGroupNotifications(), listFormerGroups(), listArchivedGroups(), listMyTransfers(), listMyRejoinRequests()])
-    if (id !== generation) return
-    ;[notifications.value, former.value, archived.value, transfers.value, rejoins.value] = values
-    more.value = values[0].length === 50
-  } catch (e) { if (id === generation) error.value = e.message }
-  finally { if (id === generation) loading.value = false }
+  const sources = [
+    { key: 'messages', label: '动态通知', rows: notifications, request: listGroupNotifications },
+    { key: 'former', label: '曾加入的工作组', rows: former, request: listFormerGroups },
+    { key: 'archived', label: '归档工作组', rows: archived, request: listArchivedGroups },
+    { key: 'transfers', label: '所有权转让', rows: transfers, request: listMyTransfers },
+    { key: 'rejoins', label: '重新加入申请', rows: rejoins, request: listMyRejoinRequests }
+  ]
+  const results = await Promise.allSettled(sources.map(source => source.request()))
+  if (id !== generation) return
+  results.forEach((result, index) => {
+    const source = sources[index]
+    loadErrors[source.key] = ''
+    if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+      source.rows.value = result.value
+      if (source.key === 'messages') more.value = result.value.length === 50
+    } else {
+      const detail = result.status === 'rejected' ? result.reason.message : '服务器返回的数据格式不正确。'
+      loadErrors[source.key] = `${source.label}加载失败：${detail}`
+    }
+  })
+  loading.value = false
 }
 async function run(operation) {
   if (pending.value) return
@@ -80,30 +98,42 @@ const confirmContent = computed(() => ({ kind: 'ownership-transfer', icon: Arrow
 function onFocus() { if (!pending.value) void load() }
 watch(unread, count => emit('unread-count', count))
 watch(() => props.open, open => { if (open) void load() })
-watch(() => props.userId, () => { notifications.value = []; former.value = []; archived.value = []; transfers.value = []; rejoins.value = []; void load() }, { immediate: true })
+watch(() => props.userId, () => { notifications.value = []; former.value = []; archived.value = []; transfers.value = []; rejoins.value = []; Object.keys(loadErrors).forEach(key => { loadErrors[key] = '' }); void load() }, { immediate: true })
 onMounted(() => window.addEventListener('focus', onFocus))
 onBeforeUnmount(() => { generation++; window.removeEventListener('focus', onFocus) })
 defineExpose({ refresh: load })
 </script>
 <template>
   <Teleport to="body"><Transition name="delete-dialog"><div v-if="open" class="collaboration-overlay" @click.self="!pending && emit('close')"><section ref="dialogRef" class="collaboration-dialog collaboration-center" role="dialog" aria-modal="true" aria-labelledby="collaboration-center-title" @keydown="onKeydown">
-    <header><div><span>WORKSPACE INBOX</span><h2 id="collaboration-center-title">协作动态</h2></div><button class="icon-button" type="button" :disabled="pending" aria-label="刷新协作动态" @click="load"><RefreshCw :size="17" /></button><button class="icon-button" type="button" :disabled="pending" aria-label="关闭协作动态" @click="emit('close')"><X :size="18" /></button></header>
+    <header><div><span>WORKSPACE INBOX</span><h2 id="collaboration-center-title">协作动态</h2></div><button class="icon-button" type="button" :disabled="pending || loading" aria-label="刷新协作动态" @click="load"><RefreshCw :size="17" /></button><button class="icon-button" type="button" :disabled="pending" aria-label="关闭协作动态" @click="emit('close')"><X :size="18" /></button></header>
     <nav class="collaboration-tabs" aria-label="协作动态分类"><button v-for="item in tabs" :key="item.key" type="button" :class="{ active: tab === item.key }" :aria-pressed="tab === item.key" @click="tab = item.key"><component :is="item.icon" :size="14" />{{ item.label }}<b v-if="item.key === 'messages' && unread">{{ unread }}</b></button></nav>
     <div class="collaboration-dialog-body">
-      <p v-if="error" class="notice error" role="alert">{{ error }}</p><p v-if="message" class="lifecycle-success"><Check :size="14" />{{ message }}</p><p v-if="loading" class="lifecycle-empty">正在更新协作状态…</p>
+      <p v-if="error" class="notice error" role="alert">{{ error }}</p><div v-if="tabError" class="notice error collaboration-load-error" role="alert"><span>{{ tabError }}</span><button type="button" :disabled="loading" @click="load"><RefreshCw :size="13" />重试</button></div><p v-if="message" class="lifecycle-success"><Check :size="14" />{{ message }}</p><p v-if="loading" class="lifecycle-empty">正在更新协作状态…</p>
       <section v-if="tab === 'messages'" aria-label="动态通知">
         <article v-for="notification in notifications" :key="notification.id" class="notification-row" :class="{ unread: !notification.readAt }"><span class="notification-mark"><Bell :size="17" /></span><div><strong>{{ notification.message }}</strong><time>{{ formatFullDateTime(notification.createdAt) }}</time><details v-if="snapshot(notification).tasks?.length || snapshot(notification).steps?.length"><summary>查看当时的事项</summary><p v-for="task in snapshot(notification).tasks || []" :key="`t-${task.id}`">{{ task.title }}</p><p v-for="step in snapshot(notification).steps || []" :key="`s-${step.id}`">{{ step.title }}</p></details><div class="notification-actions"><button v-if="!notification.readAt" type="button" :disabled="pending" @click="read(notification)"><Check :size="12" />标为已读</button><button type="button" :disabled="pending" @click="openGroup(notification.groupId)">打开工作组<ArrowRight :size="12" /></button></div></div></article>
-        <p v-if="!notifications.length && !loading" class="lifecycle-empty">暂无协作动态</p><button v-if="more" class="lifecycle-load-more" type="button" :disabled="pending" @click="loadMore">读取更早的通知</button>
+        <p v-if="!notifications.length && !loading && !loadErrors.messages" class="lifecycle-empty">暂无协作动态</p><button v-if="more" class="lifecycle-load-more" type="button" :disabled="pending" @click="loadMore">读取更早的通知</button>
       </section>
       <section v-else-if="tab === 'requests'">
-        <h3>所有权转让</h3><article v-for="item in transfers" :key="item.id" class="lifecycle-row"><div><strong>{{ groupName(item.groupId) }}</strong><small>{{ String(item.toUserId) === String(userId) ? '邀请你接任负责人' : `已向成员 #${item.toUserId} 发起转让` }} · {{ statusText(item.status) }}</small></div><template v-if="item.status === 'PENDING' && String(item.toUserId) === String(userId)"><button type="button" :disabled="pending" @click="confirmation = { item, accept: false }">拒绝</button><button type="button" :disabled="pending" @click="confirmation = { item, accept: true }">接任负责人</button></template></article><p v-if="!transfers.length" class="lifecycle-empty">暂无转让记录</p>
-        <h3>我的重新加入申请</h3><article v-for="item in rejoins" :key="item.id" class="lifecycle-row"><div><strong>{{ groupName(item.groupId) }}</strong><small>{{ formatFullDateTime(item.createdAt) }}</small></div><span>{{ statusText(item.status) }}</span></article><p v-if="!rejoins.length" class="lifecycle-empty">暂无申请记录</p>
+        <h3>所有权转让</h3>
+        <article v-for="item in transfers" :key="item.id" class="lifecycle-row">
+          <div><strong>{{ groupName(item.groupId) }}</strong><small>{{ String(item.toUserId) === String(userId) ? '邀请你接任负责人' : `已向成员 #${item.toUserId} 发起转让` }} · {{ statusText(item.status) }}</small></div>
+          <template v-if="item.status === 'PENDING' && String(item.toUserId) === String(userId)">
+            <button type="button" :disabled="pending" @click="confirmation = { item, accept: false }">拒绝</button>
+            <button type="button" :disabled="pending" @click="confirmation = { item, accept: true }">接任负责人</button>
+          </template>
+        </article>
+        <p v-if="!transfers.length && !loading && !loadErrors.transfers" class="lifecycle-empty">暂无转让记录</p>
+        <h3>我的重新加入申请</h3>
+        <article v-for="item in rejoins" :key="item.id" class="lifecycle-row">
+          <div><strong>{{ groupName(item.groupId) }}</strong><small>{{ formatFullDateTime(item.createdAt) }}</small></div><span>{{ statusText(item.status) }}</span>
+        </article>
+        <p v-if="!rejoins.length && !loading && !loadErrors.rejoins" class="lifecycle-empty">暂无申请记录</p>
       </section>
       <section v-else-if="tab === 'former'">
-        <article v-for="group in former" :key="group.id" class="lifecycle-row"><div><strong>{{ group.name }}</strong><small>{{ group.membershipStatus === 'REMOVED' ? '已被移出工作组' : '已退出工作组' }}</small></div><span v-if="rejoins.some(item => String(item.groupId) === String(group.id) && item.status === 'PENDING')">等待审核</span><button v-else type="button" :disabled="pending" @click="apply(group)"><UserPlus :size="13" />申请重新加入</button></article><p v-if="!former.length" class="lifecycle-empty">暂无曾离开的活跃工作组</p>
+        <article v-for="group in former" :key="group.id" class="lifecycle-row"><div><strong>{{ group.name }}</strong><small>{{ group.membershipStatus === 'REMOVED' ? '已被移出工作组' : '已退出工作组' }}</small></div><span v-if="rejoins.some(item => String(item.groupId) === String(group.id) && item.status === 'PENDING')">等待审核</span><button v-else type="button" :disabled="pending" @click="apply(group)"><UserPlus :size="13" />申请重新加入</button></article><p v-if="!former.length && !loading && !loadErrors.former" class="lifecycle-empty">暂无曾离开的活跃工作组</p>
       </section>
       <section v-else>
-        <p class="lifecycle-note">已解散工作组的数据会保留，可以查看，但不能继续修改。</p><article v-for="group in archived" :key="group.id" class="lifecycle-row"><div><strong>{{ group.name }}</strong><small>{{ formatFullDateTime(group.archivedAt) }}归档</small></div><button type="button" :disabled="pending" @click="openGroup(group.id)">查看历史<ArrowRight :size="13" /></button></article><p v-if="!archived.length" class="lifecycle-empty">暂无归档工作组</p>
+        <p class="lifecycle-note">已解散工作组的数据会保留，可以查看，但不能继续修改。</p><article v-for="group in archived" :key="group.id" class="lifecycle-row"><div><strong>{{ group.name }}</strong><small>{{ formatFullDateTime(group.archivedAt) }}归档</small></div><button type="button" :disabled="pending" @click="openGroup(group.id)">查看历史<ArrowRight :size="13" /></button></article><p v-if="!archived.length && !loading && !loadErrors.archived" class="lifecycle-empty">暂无归档工作组</p>
       </section>
     </div>
     <ConfirmationDialog :open="Boolean(confirmation)" :content="confirmContent" :pending="pending" :error-message="error" @close="!pending && (confirmation = null)" @confirm="processTransfer" />
