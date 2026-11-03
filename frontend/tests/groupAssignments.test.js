@@ -76,6 +76,61 @@ test('nonempty shrinking pagination requests the last page and clears refreshed 
   assert.deepEqual(state.selected, [])
 })
 
+test('list failure clears stale pagination and retry starts from the first page', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => reply(page))
+  const { state } = mount(t)
+  await settle()
+  fetch.mock.mockImplementation(async () => reply({ ...page, page: 2, total: 41, pages: 3 }))
+  await state.load(2)
+  state.kind = 'STEP'; state.assignment = 'LEFT'; state.targetId = 7
+  state.selectAll()
+  fetch.mock.mockImplementation(async () => reply({ message: '分配清单暂时无法读取' }, 500))
+
+  await state.load()
+
+  assert.deepEqual(state.items, [])
+  assert.deepEqual(state.selected, [])
+  assert.equal(state.total, 0)
+  assert.equal(state.pages, 1)
+  assert.equal(state.page, 1)
+  assert.equal(state.loading, false)
+  assert.match(state.error, /分配清单暂时无法读取/)
+  assert.equal(state.kind, 'STEP')
+  assert.equal(state.assignment, 'LEFT')
+  assert.equal(state.targetId, 7)
+
+  const requests = []
+  fetch.mock.mockImplementation(async url => { requests.push(url); return reply(page) })
+  await state.load()
+  assert.match(requests[0], /kind=STEP&assignment=LEFT&page=1/)
+  assert.equal(state.error, '')
+  assert.equal(state.total, 2)
+  assert.deepEqual(state.items, page.records)
+})
+
+test('an older failed request cannot clear a newer successful list and pagination', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => reply(page))
+  const { state } = mount(t)
+  await settle()
+  let finish
+  fetch.mock.mockImplementation(async () => new Promise(resolve => { finish = resolve }))
+  const olderRequest = state.load()
+  fetch.mock.mockImplementation(async () => reply({ ...page, page: 2, total: 41, pages: 3 }))
+  await state.load(2)
+  state.selectAll()
+
+  finish(reply({ message: '旧请求失败' }, 500))
+  await olderRequest
+
+  assert.deepEqual(state.items, page.records)
+  assert.deepEqual(state.selected, ['TASK-11', 'STEP-22'])
+  assert.equal(state.total, 41)
+  assert.equal(state.pages, 3)
+  assert.equal(state.page, 2)
+  assert.equal(state.loading, false)
+  assert.equal(state.error, '')
+})
+
 test('assignment requires an explicit active target and sends original assignees', async t => {
   const patches = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {

@@ -62,7 +62,14 @@ async function load(targetPage = page.value) {
     pages.value = Math.max(1, Number(result.pages) || 1)
     total.value = Number(result.total) || 0
   } catch (e) {
-    if (id === generation && isCurrent(groupId, context)) { error.value = e.message; items.value = []; selected.value = [] }
+    if (id === generation && isCurrent(groupId, context)) {
+      error.value = e.message
+      items.value = []
+      selected.value = []
+      total.value = 0
+      page.value = 1
+      pages.value = 1
+    }
   } finally {
     if (id === generation && isCurrent(groupId, context)) loading.value = false
   }
