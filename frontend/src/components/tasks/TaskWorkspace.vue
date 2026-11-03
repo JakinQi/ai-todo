@@ -121,12 +121,10 @@ const reminderMenuRef = ref(null)
 const filterPanelRef = ref(null)
 const reminderPanelRef = ref(null)
 const listScrollRef = ref(null)
-const workspaceBodyRef = ref(null)
 const filterStyle = useAnchoredPopover(filterOpen, filterMenuRef)
 const reminderStyle = useAnchoredPopover(reminderOpen, reminderMenuRef, 330)
 
 defineExpose({
-  isCompact: () => (workspaceBodyRef.value?.clientWidth || 0) <= 960,
   scrollToTop: () => listScrollRef.value?.scrollTo({ top: 0 }),
   isInsideFilter: (target) => Boolean(filterMenuRef.value?.contains(target) || filterPanelRef.value?.contains(target)),
   isInsideReminder: (target) => Boolean(reminderMenuRef.value?.contains(target) || reminderPanelRef.value?.contains(target))
@@ -264,7 +262,8 @@ defineExpose({
     <span v-if="stats.overdue" class="summary-overdue"><b>{{ stats.overdue }}</b> 已逾期</span>
   </div>
 
-  <div ref="workspaceBodyRef" class="task-workspace-body">
+  <div class="task-workspace-body">
+  <div class="task-assistant-slot"><slot name="assistant" /></div>
   <div ref="listScrollRef" class="task-workspace-scroll">
 
   <div v-if="errorMessage" class="notice error list-error" role="alert">
@@ -437,7 +436,6 @@ defineExpose({
 
   </div>
 
-  <div class="task-assistant-slot"><slot name="assistant" /></div>
   </div>
 
   <div class="task-bottom-area">

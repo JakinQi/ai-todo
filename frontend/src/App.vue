@@ -2572,12 +2572,11 @@ async function handleSaveAiStepDrafts() {
 
 async function openAiAdvisor() {
   if (isAiAdvisorOpen.value) { closeAiAdvisor(); return }
-  if (filterMenuRef.value?.isCompact()) closeComposer()
+  closeComposer()
   isAiAdvisorOpen.value = true
   isFilterOpen.value = false
   isReminderOpen.value = false
   isSidebarOpen.value = false
-  aiError.value = ''
   syncBodyModalState()
 
   await nextTick()
@@ -3452,7 +3451,7 @@ async function handleCreateGroupTask() {
 }
 
 async function openComposer() {
-  if (filterMenuRef.value?.isCompact()) closeAiAdvisor()
+  closeAiAdvisor()
   groupDetailRequestId += 1
   isGroupDetailLoading.value = false
   selectedGroup.value = null
@@ -3755,7 +3754,6 @@ function updateCreateStep(stepId, title) {
             :open="isAiAdvisorOpen"
             :prompt-options="aiPromptOptions"
             :unfinished-count="unfinishedTaskCount"
-            :stats="taskStats"
             :is-submitting="isAiSubmitting"
             :is-valid="isAiMessageValid"
             :error-message="aiError"

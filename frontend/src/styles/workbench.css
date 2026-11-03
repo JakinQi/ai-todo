@@ -36,9 +36,9 @@
 
 .personal-board-header .board-tools { grid-column: 2; grid-row: 1; width: 100%; }
 .personal-board .board-summary { flex-shrink: 0; margin-top: 22px; margin-bottom: 14px; }
-.task-workspace-body { container: task-body / size; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; flex: 1; min-height: 0; }
-.task-assistant-slot { min-width: 0; min-height: 0; }
-.task-workspace-scroll { container: task-list / inline-size; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bdd0d8 transparent; padding: 0 4px 12px 0; margin-right: -4px; }
+.task-workspace-body { container: task-body / size; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.task-assistant-slot { flex: 0 0 auto; min-width: 0; min-height: 0; }
+.task-workspace-scroll { container: task-list / inline-size; flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bdd0d8 transparent; padding: 0 4px 12px 0; margin-right: -4px; }
 .task-bottom-area { flex-shrink: 0; min-width: 0; padding-top: 10px; }
 .task-bottom-area .pagination-bar { min-height: 44px; margin: 0 0 9px; padding-block: 5px; box-shadow: none; background: transparent; border-color: transparent; }
 
@@ -122,12 +122,6 @@
 @container task-list (max-width: 1000px) {
   .task-title-row { flex-wrap: wrap; }
   .task-title-row h2 { flex: 1 0 100%; max-width: 100%; }
-}
-
-@container task-canvas (max-width: 960px) {
-  .task-workspace-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
-  .task-assistant-slot { grid-column: 1; grid-row: 1; }
-  .task-workspace-scroll { grid-column: 1; grid-row: 2; }
 }
 
 @container task-canvas (max-width: 760px) {

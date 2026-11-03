@@ -7,7 +7,6 @@ const props = defineProps({
   open: Boolean,
   promptOptions: { type: Array, default: () => [] },
   unfinishedCount: { type: Number, default: 0 },
-  stats: { type: Object, required: true },
   isSubmitting: Boolean,
   isValid: Boolean,
   errorMessage: { type: String, default: '' },
@@ -28,6 +27,11 @@ const toggleRef = ref(null)
 const selectedEntry = computed(() => props.history.find(entry => entry.id === props.activeEntryId))
 const preview = computed(() => advicePreview(props.history[0]?.advice || props.advice))
 const latestDate = computed(() => formatHistoryDate(props.history[0]?.createdAt))
+const previewText = computed(() => {
+  if (props.isSubmitting) return '正在整理你的任务安排…'
+  if (props.errorMessage) return '规划暂未完成 · 查看详情'
+  return preview.value[0] || (props.unfinishedCount ? `${props.unfinishedCount} 个待办，下一步做什么？` : '今天，想先做什么？')
+})
 let expansion
 let revision = 0
 let settled = Promise.resolve()
@@ -74,7 +78,7 @@ defineExpose({ focus: async ({ initial = false } = {}) => {
   await nextTick()
   const id = revision
   await settled
-  if (!props.open || id !== revision || (initial && cardRef.value?.clientHeight < 420)) return
+  if (!props.open || id !== revision || (initial && cardRef.value?.clientWidth < 700)) return
   messageInputRef.value?.focus({ preventScroll: true })
   messageInputRef.value?.scrollIntoView({ block: 'nearest' })
 } })
@@ -82,29 +86,23 @@ defineExpose({ focus: async ({ initial = false } = {}) => {
 
 <template>
     <aside ref="cardRef" class="task-assistant-card" :class="{ expanded: open }" aria-labelledby="ai-advisor-title" @keydown.esc="open && (collapse(), $event.stopPropagation())">
-      <button ref="toggleRef" class="assistant-card-heading" type="button" :aria-expanded="open" aria-controls="ai-studio-panel" :aria-label="open ? '收起 AI 规划' : '展开 AI 规划'" :title="open ? '收起规划' : '展开规划'" @click="open ? collapse() : emit('open')">
-        <span class="assistant-card-mark"><RefreshCw v-if="isSubmitting" class="spin-icon" :size="20" /><BrainCircuit v-else :size="20" /></span>
-        <span class="assistant-card-title"><strong id="ai-advisor-title">AI 规划</strong><small>{{ isSubmitting ? '正在整理安排' : history.length ? '最近一次的安排' : '个人任务' }}</small></span>
-        <Minimize2 v-if="open" class="assistant-resize-icon" :size="17" /><Maximize2 v-else class="assistant-resize-icon" :size="17" />
-      </button>
+      <header class="assistant-card-heading">
+        <button ref="toggleRef" class="assistant-toggle" type="button" :aria-expanded="open" aria-controls="ai-studio-panel" :aria-label="open ? '收起 AI 规划' : '展开 AI 规划'" :title="open ? '收起规划' : '展开规划'" @click="open ? collapse() : emit('open')">
+          <span class="assistant-card-mark"><RefreshCw v-if="isSubmitting" class="spin-icon" :size="18" /><BrainCircuit v-else :size="18" /></span>
+          <strong id="ai-advisor-title" class="assistant-card-title">AI 规划</strong>
+          <span class="assistant-inline-preview" :class="{ thinking: isSubmitting, failed: errorMessage }" aria-live="polite">{{ previewText }}</span>
+          <Minimize2 v-if="open" class="assistant-resize-icon" :size="15" /><Maximize2 v-else class="assistant-resize-icon" :size="15" />
+        </button>
+        <button v-if="history.length" class="assistant-history-shortcut" type="button" aria-label="查看 AI 规划历史" :title="latestDate ? `最近规划：${latestDate}` : '查看规划历史'" @click="emit('open-history')"><History :size="15" /><span>{{ history.length }}</span></button>
+      </header>
 
       <div class="assistant-card-stage">
-      <div class="assistant-summary" :inert="open" :aria-hidden="open">
-        <button class="assistant-preview-open" type="button" aria-label="查看 AI 规划详情" aria-controls="ai-studio-panel" @click="emit('open')">
-          <template v-if="preview.length"><span v-for="(item, index) in preview" :key="index" class="assistant-preview-item"><span>{{ index + 1 }}</span><strong>{{ item }}</strong></span></template>
-          <template v-else><strong class="assistant-preview-empty">{{ unfinishedCount ? `${unfinishedCount} 个任务待安排` : '暂无待安排任务' }}</strong><span class="assistant-preview-note">{{ history.length ? `${history.length} 次规划记录` : '尚无规划记录' }}</span></template>
-        </button>
-        <footer class="assistant-preview-footer"><time>{{ latestDate || '当前任务' }}</time><button v-if="history.length" type="button" @click="emit('open-history')"><History :size="13" />{{ history.length }} 条记录</button><span v-else>{{ unfinishedCount }} 个未完成</span></footer>
-      </div>
-
       <div ref="fullContentRef" id="ai-studio-panel" class="assistant-full-content ai-studio-panel" :inert="!open" :aria-hidden="!open">
 
       <nav class="studio-tabs" aria-label="AI 规划视图">
         <button type="button" :class="{ active: tab === 'plan' }" :aria-pressed="tab === 'plan'" @click="tab = 'plan'">当前建议<ArrowUpRight :size="14" /></button>
         <button type="button" :class="{ active: tab === 'history' }" :aria-pressed="tab === 'history'" @click="tab = 'history'"><History :size="14" />对话记录<span>{{ history.length }}</span></button>
       </nav>
-
-      <div class="studio-context"><span><b>{{ unfinishedCount }}</b> 未完成</span><span><b>{{ stats.inProgress }}</b> 进行中</span><span><b>{{ stats.dueToday }}</b> 今天截止</span></div>
 
       <section v-if="tab === 'history'" class="studio-history" aria-label="对话记录">
         <div class="studio-history-heading"><h3>你的规划足迹</h3><small>最近 20 条 · 仅保存在此浏览器</small></div>
