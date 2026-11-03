@@ -791,8 +791,7 @@ function handleDocumentKeydown(event) {
   }
 
   if (completionCandidate.value) {
-    if (!completionSubmitting.value) completionCandidate.value = null
-    syncBodyModalState()
+    if (!completionSubmitting.value) cancelCompletionPreview()
     return
   }
 
@@ -952,7 +951,7 @@ async function handleAuthSubmit() {
 }
 
 async function handleCreateTask() {
-  if (isTaskSubmitting.value) return
+  if (isTaskSubmitting.value || completionCandidate.value || completionSubmitting.value) return
   composerError.value = ''
   errorMessage.value = ''
   successMessage.value = ''
@@ -990,16 +989,47 @@ async function handleCreateTask() {
     ...draftTitles,
     ...(pendingStepTitle ? [pendingStepTitle] : [])
   ]
-
-  isTaskSubmitting.value = true
-
-  try {
-    const created = await createTask({
+  const creation = {
+    payload: {
       title: taskForm.title.trim(),
       description: taskForm.description.trim() || null,
       priority: taskForm.priority,
       dueAt: due.date ? `${due.date}T${due.time}` : null
-    })
+    },
+    requestedStatus,
+    stepTitles
+  }
+
+  if (requestedStatus === 'DONE' && stepTitles.length > 0) {
+    completionCheckId++
+    completionChecking.value = false
+    completionError.value = ''
+    completionCandidate.value = {
+      kind: 'PERSONAL_CREATE',
+      task: { title: creation.payload.title },
+      count: stepTitles.length,
+      creation
+    }
+    syncBodyModalState()
+    return
+  }
+
+  return submitTaskCreation(creation)
+}
+
+async function submitTaskCreation({ payload, requestedStatus, stepTitles }) {
+  if (isTaskSubmitting.value) return false
+
+  isTaskSubmitting.value = true
+
+  try {
+    const created = await createTask(payload)
+
+    // Once persisted, this confirmation must not create the task again on retry.
+    if (completionCandidate.value?.kind === 'PERSONAL_CREATE') {
+      completionCandidate.value = null
+      syncBodyModalState()
+    }
 
     const statusRequest = requestedStatus !== 'TODO'
       ? updateTaskStatus(created.id, { status: requestedStatus })
@@ -1031,8 +1061,10 @@ async function handleCreateTask() {
       ]
       errorMessage.value = `任务已创建，但${failures.join('；')}。请打开任务后补充。`
     }
+    return true
   } catch (error) {
     composerError.value = error.message || '创建任务失败。'
+    return false
   } finally {
     isTaskSubmitting.value = false
   }
@@ -1353,25 +1385,42 @@ async function refreshGroupTasks(page = groupTaskPage.page) {
   }
 
   const requestId = ++groupTaskListRequestId
-  const targetPage = Math.max(1, Number(page) || 1)
+  let targetPage = Math.max(1, Number(page) || 1)
+  const pageSize = groupTaskPage.size
+  const filters = { ...groupTaskFilters }
   isGroupTaskListLoading.value = true
   groupTaskListError.value = ''
 
   try {
-    const result = await listGroupTasks(groupId, targetPage, groupTaskPage.size, { ...groupTaskFilters })
+    let result
 
-    if (
-      requestId !== groupTaskListRequestId ||
-      String(selectedGroup.value?.id) !== String(groupId)
-    ) {
-      return
+    while (true) {
+      result = await listGroupTasks(groupId, targetPage, pageSize, filters)
+
+      if (
+        requestId !== groupTaskListRequestId ||
+        String(selectedGroup.value?.id) !== String(groupId)
+      ) {
+        return
+      }
+
+      const lastPage = Math.max(1, Number(result?.pages) || 1)
+      if (Number(result?.total) > 0 && targetPage > lastPage) {
+        targetPage = lastPage
+        continue
+      }
+      break
     }
+
+    const total = Number(result?.total) || 0
+    let resolvedPage = Number(result?.page) || targetPage
+    if (total === 0) resolvedPage = 1
 
     groupTasks.value = Array.isArray(result?.records) ? result.records : []
     Object.assign(groupTaskPage, {
-      page: Number(result?.page) || targetPage,
-      size: Number(result?.size) || groupTaskPage.size,
-      total: Number(result?.total) || 0,
+      page: resolvedPage,
+      size: Number(result?.size) || pageSize,
+      total,
       pages: Math.max(1, Number(result?.pages) || 1)
     })
   } catch (error) {
@@ -2154,7 +2203,10 @@ async function confirmTaskCompletion() {
   completionError.value = ''
   try {
     let success = false
-    if (candidate.kind === 'GROUP') {
+    if (candidate.kind === 'PERSONAL_CREATE') {
+      success = await submitTaskCreation(candidate.creation)
+      completionError.value = composerError.value
+    } else if (candidate.kind === 'GROUP') {
       if (selectedGroup.value?.id !== candidate.groupId || selectedGroupTask.value?.id !== candidate.task.id) {
         completionCandidate.value = null
         return

@@ -13,6 +13,7 @@ import {
   ListTodo,
   Menu,
   RefreshCw,
+  RotateCcw,
   SendHorizontal,
   ShieldCheck,
   UserPlus,
@@ -20,7 +21,7 @@ import {
   UsersRound,
   X
 } from '@lucide/vue'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDueAt } from '../../utils/dateTime'
 import { formatGroupDate, groupInitial, groupRoleLabel } from '../../utils/groups'
 import { priorityText, statusText } from '../../utils/tasks'
@@ -122,6 +123,22 @@ const invitationAccount = defineModel('invitationAccount', { type: String, defau
 const invitePanelRef = ref(null)
 const openRoleMenuUserId = ref(null)
 const activeWorkspaceSection = ref('tasks')
+const hasTaskFilters = computed(() => Boolean(
+  props.taskFilters.keyword?.trim() ||
+  props.taskFilters.status ||
+  (props.taskFilters.assigneeFilter && props.taskFilters.assigneeFilter !== 'ALL')
+))
+
+function clearTaskFilters() {
+  emit('filter-tasks', {
+    keyword: '',
+    status: '',
+    assigneeFilter: 'ALL',
+    sortBy: 'CREATED_AT',
+    sortDirection: 'DESC'
+  })
+}
+
 const vFocus = {
   mounted(element) {
     element.focus()
@@ -339,7 +356,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
         <span v-for="index in 3" :key="index"><i></i><i></i><i></i></span>
       </div>
 
-      <template v-else-if="tasks.length">
+      <template v-else-if="taskPage.total > 0">
         <div class="group-task-columns" aria-hidden="true">
           <span>任务</span>
           <span>负责人</span>
@@ -417,10 +434,20 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
       <div v-else class="group-tasks-empty">
         <span><ListTodo :size="24" /></span>
         <div>
-          <strong>暂无团队任务</strong>
-          <small>{{ canCreateTask ? '从一个清晰的协作事项开始' : '负责人创建的任务会显示在这里' }}</small>
+          <template v-if="hasTaskFilters">
+            <strong>没有符合条件的任务</strong>
+            <small>可以尝试调整搜索关键词或筛选条件。</small>
+          </template>
+          <template v-else>
+            <strong>暂无团队任务</strong>
+            <small>{{ canCreateTask ? '从一个清晰的协作事项开始' : '负责人创建的任务会显示在这里' }}</small>
+          </template>
         </div>
-        <button v-if="canCreateTask" type="button" @click="emit('create-task')">
+        <button v-if="hasTaskFilters" type="button" @click="clearTaskFilters">
+          <RotateCcw :size="14" />
+          清除筛选
+        </button>
+        <button v-else-if="canCreateTask" type="button" @click="emit('create-task')">
           <ClipboardPlus :size="14" />
           新建任务
         </button>
