@@ -86,6 +86,7 @@ class GroupLifecycleIntegrationTest {
     @Autowired GroupService groups;
     @Autowired GroupTaskService tasks;
     @Autowired GroupCollaborationService collaborations;
+    @Autowired GroupAssignmentService assignments;
     @Autowired com.qijx.aitodo.task.service.TaskService personalTasks;
     @Autowired com.qijx.aitodo.task.mapper.TaskMapper personalTaskMapper;
     @Autowired com.qijx.aitodo.task.mapper.TaskStepMapper personalStepMapper;
@@ -102,6 +103,7 @@ class GroupLifecycleIntegrationTest {
     @Autowired GroupRejoinRequestMapper requestMapper;
     @Autowired GroupTaskController taskController;
     @Autowired GroupCollaborationController collaborationController;
+    @Autowired GroupAssignmentController assignmentController;
     @Autowired GroupTaskStepController stepController;
     @Autowired GroupLifecycleController lifecycleController;
     @Autowired GroupController groupController;
@@ -698,6 +700,477 @@ class GroupLifecycleIntegrationTest {
         mvc.perform(patch("/api/tasks/" + personalId).contentType("application/json")
             .content("{\"clearDueAt\":true,\"dueAt\":\"2026-12-05T12:00:00\"}"))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void assignmentListIncludesFourCategoriesAndIndependentStepsWithoutChangingHistory() {
+        var left = task(3L, "left task");
+        var unassigned = task(null, "unassigned task");
+        var active = task(4L, "active task");
+        var done = task(3L, "done parent");
+        var leftStep = step(active.getId(), 3L, "left step");
+        var emptyStep = step(active.getId(), null, "unassigned step");
+        var doneParentLeft = step(done.getId(), 3L, "left under done");
+        var doneParentEmpty = step(done.getId(), null, "unassigned under done");
+        step(done.getId(), 4L, "active under done");
+        var completed = step(active.getId(), 3L, "completed step");
+        steps.complete(1L, groupId, active.getId(), completed.getId(), new GroupTaskStepStatusRequest(true));
+        tasks.updateGroupTaskStatus(1L, groupId, unassigned.getId(), statusRequest("IN_PROGRESS"));
+        tasks.updateGroupTaskStatus(1L, groupId, done.getId(), statusRequest("DONE"));
+        groups.leaveGroup(3L, groupId);
+        var before = assignmentDatabaseState();
+
+        var page = assignments.list(1L, groupId, "ALL", "ALL", 1, 50);
+        assertEquals(6, page.total());
+        assertEquals(Set.of("TASK:" + left.getId(), "TASK:" + unassigned.getId(),
+            "STEP:" + leftStep.getId(), "STEP:" + emptyStep.getId(),
+            "STEP:" + doneParentLeft.getId(), "STEP:" + doneParentEmpty.getId()), assignmentKeys(page));
+        for (var row : page.records()) {
+            assertEquals(row.getAssigneeId() == null ? "UNASSIGNED" : "LEFT", row.getAssignmentStatus());
+            assertNotNull(row.getTitle());
+            assertNotNull(row.getTaskId());
+        }
+        var independent = page.records().stream().filter(row -> "STEP".equals(row.getKind())
+            && doneParentLeft.getId().equals(row.getId())).findFirst().orElseThrow();
+        assertEquals(done.getId(), independent.getTaskId());
+        assertEquals("DONE", independent.getTaskStatus());
+        assertEquals(3L, independent.getAssigneeId());
+        assertEquals(before, assignmentDatabaseState());
+    }
+
+    @Test
+    void assignmentFiltersApplyBeforeStablePaginationAndRejectInvalidQueries() {
+        var left = task(3L, "left");
+        var empty = task(null, "empty");
+        var leftStep = step(empty.getId(), 3L, "left step");
+        var emptyStep = step(left.getId(), null, "empty step");
+        groups.removeMember(1L, groupId, 3L);
+        assertEquals(Set.of("TASK:" + left.getId()),
+            assignmentKeys(assignments.list(2L, groupId, "TASK", "LEFT", 1, 10)));
+        assertEquals(Set.of("TASK:" + empty.getId()),
+            assignmentKeys(assignments.list(1L, groupId, "TASK", "UNASSIGNED", 1, 10)));
+        assertEquals(Set.of("STEP:" + leftStep.getId()),
+            assignmentKeys(assignments.list(1L, groupId, "STEP", "LEFT", 1, 10)));
+        assertEquals(Set.of("STEP:" + emptyStep.getId()),
+            assignmentKeys(assignments.list(1L, groupId, "STEP", "UNASSIGNED", 1, 10)));
+        assertEquals(2, assignments.list(1L, groupId, "ALL", "LEFT", 1, 10).total());
+        assertEquals(2, assignments.list(1L, groupId, "ALL", "UNASSIGNED", 1, 10).total());
+        var all = assignments.list(1L, groupId, "ALL", "ALL", 1, 10);
+        List<String> paged = new ArrayList<>();
+        for (long number = 1; number <= 4; number++) {
+            var page = assignments.list(1L, groupId, "ALL", "ALL", number, 1);
+            assertEquals(number, page.page());
+            assertEquals(1, page.size());
+            assertEquals(4, page.total());
+            assertEquals(4, page.pages());
+            paged.add(page.records().get(0).getKind() + ":" + page.records().get(0).getId());
+        }
+        assertEquals(all.records().stream().map(row -> row.getKind() + ":" + row.getId()).toList(), paged);
+        assertTrue(assignments.list(1L, groupId, "ALL", "ALL", 5, 1).records().isEmpty());
+        error(400, () -> assignments.list(1L, groupId, "INVALID", "ALL", 1, 10));
+        error(400, () -> assignments.list(1L, groupId, "ALL", "ACTIVE", 1, 10));
+        error(400, () -> assignments.list(1L, groupId, "ALL", "ALL", 0, 10));
+        error(400, () -> assignments.list(1L, groupId, "ALL", "ALL", 1, 0));
+        error(400, () -> assignments.list(1L, groupId, "ALL", "ALL", 1, 51));
+    }
+
+    @Test
+    void assignmentManagementRequiresOwnerOrAdminAndArchivedGroupsAreReadOnly() {
+        var ownerTask = task(null, "owner assigns");
+        var adminTask = task(null, "admin assigns");
+        var remaining = task(null, "read only");
+        var selection = new GroupAssignmentBatchRequest(4L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", remaining.getId(), null)));
+        error(403, () -> assignments.list(3L, groupId, "ALL", "ALL", 1, 10));
+        error(403, () -> assignments.assign(3L, groupId, selection));
+        error(404, () -> assignments.list(5L, groupId, "ALL", "ALL", 1, 10));
+        error(404, () -> assignments.assign(5L, groupId, selection));
+        assertEquals(1, assignments.assign(1L, groupId, new GroupAssignmentBatchRequest(4L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", ownerTask.getId(), null)))));
+        assertEquals(1, assignments.assign(2L, groupId, new GroupAssignmentBatchRequest(4L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", adminTask.getId(), null)))));
+        groups.leaveGroup(3L, groupId);
+        error(404, () -> assignments.list(3L, groupId, "ALL", "ALL", 1, 10));
+        error(404, () -> assignments.assign(3L, groupId, selection));
+        lifecycle.archive(1L, groupId);
+        assertEquals(1, assignments.list(1L, groupId, "ALL", "ALL", 1, 10).total());
+        assertEquals(1, assignments.list(2L, groupId, "ALL", "ALL", 1, 10).total());
+        var before = assignmentDatabaseState();
+        error(409, () -> assignments.assign(1L, groupId, selection));
+        error(409, () -> assignments.assign(2L, groupId, selection));
+        assertEquals(before, assignmentDatabaseState());
+    }
+
+    @Test
+    void mixedAssignmentBatchGroupsOneSummaryPerActiveRecipientAndSkipsFormerMembers() throws Exception {
+        var leftTask = task(3L, "left task");
+        var emptyTask = task(null, "empty task");
+        var removedStep = step(emptyTask.getId(), 4L, "removed step");
+        var independent = step(leftTask.getId(), null, "unfinished under done");
+        tasks.updateGroupTaskStatus(1L, groupId, leftTask.getId(), statusRequest("DONE"));
+        var assignable = task(3L, "assignable left task");
+        groups.leaveGroup(3L, groupId);
+        groups.removeMember(1L, groupId, 4L);
+        var formerThree = notifications.list(3L, 0).stream().map(GroupNotification::getId).toList();
+        var formerFour = notifications.list(4L, 0).stream().map(GroupNotification::getId).toList();
+        var ownerNotices = notifications.list(1L, 0).stream().map(GroupNotification::getId).toList();
+        var departure = notifications.list(2L, 0).get(0);
+        notifications.markRead(2L, departure.getId());
+        var departureReadAt = notifications.list(2L, 0).get(0).getReadAt();
+        var request = new GroupAssignmentBatchRequest(2L, List.of(
+            new GroupAssignmentBatchRequest.Item("TASK", assignable.getId(), 3L),
+            new GroupAssignmentBatchRequest.Item("TASK", emptyTask.getId(), null),
+            new GroupAssignmentBatchRequest.Item("STEP", removedStep.getId(), 4L),
+            new GroupAssignmentBatchRequest.Item("STEP", independent.getId(), null)));
+
+        assertEquals(4, assignments.assign(1L, groupId, request));
+        assertEquals(2L, taskMapper.selectById(assignable.getId()).getAssigneeId());
+        assertEquals(2L, taskMapper.selectById(emptyTask.getId()).getAssigneeId());
+        assertEquals(2L, stepMapper.selectById(removedStep.getId()).getAssigneeId());
+        assertEquals(2L, stepMapper.selectById(independent.getId()).getAssigneeId());
+        assertEquals("DONE", taskMapper.selectById(leftTask.getId()).getStatus());
+        assertEquals(3L, taskMapper.selectById(leftTask.getId()).getAssigneeId());
+        var notices = assignmentNotices(2L);
+        assertEquals(1, notices.size());
+        assertEquals("ASSIGNMENTS_CHANGED", notices.get(0).getType());
+        assertNull(notices.get(0).getReadAt());
+        var payload = assignmentPayload(notices.get(0));
+        assertEquals(4, payload.get("items").size());
+        assertAssignmentItem(payload.get("items").get(0), "TASK", assignable.getId(), assignable.getId(),
+            assignable.getTitle(), assignable.getTitle(), 3L, 2L, "ASSIGNED");
+        assertAssignmentItem(payload.get("items").get(2), "STEP", removedStep.getId(), emptyTask.getId(),
+            emptyTask.getTitle(), removedStep.getTitle(), 4L, 2L, "ASSIGNED");
+        assertEquals(formerThree, notifications.list(3L, 0).stream().map(GroupNotification::getId).toList());
+        assertEquals(formerFour, notifications.list(4L, 0).stream().map(GroupNotification::getId).toList());
+        assertEquals(ownerNotices, notifications.list(1L, 0).stream().map(GroupNotification::getId).toList());
+        var unchanged = notifications.list(2L, 0).stream().filter(n -> departure.getId().equals(n.getId()))
+            .findFirst().orElseThrow();
+        assertEquals(departure.getType(), unchanged.getType());
+        assertEquals(departure.getPayload(), unchanged.getPayload());
+        assertEquals(departureReadAt, unchanged.getReadAt());
+    }
+
+    @Test
+    void assignmentBatchRollsBackEarlierItemsForStaleForeignCompletedAndActiveAssignments() {
+        var first = task(null, "must roll back");
+        var stale = task(3L, "stale expected assignee");
+        var active = task(4L, "active assignee");
+        var done = task(null, "done");
+        var doneStep = step(first.getId(), null, "done step");
+        var staleStep = step(first.getId(), 3L, "stale step");
+        tasks.updateGroupTaskStatus(1L, groupId, done.getId(), statusRequest("DONE"));
+        steps.complete(1L, groupId, first.getId(), doneStep.getId(), new GroupTaskStepStatusRequest(true));
+        groups.leaveGroup(3L, groupId);
+        GroupCreateRequest other = new GroupCreateRequest();
+        other.setName("other assignment group");
+        Long otherId = groups.createGroup(1L, other).getId();
+        var foreign = tasks.createGroupTask(1L, otherId, taskRequest(null, "foreign task"));
+        var foreignStep = steps.create(1L, otherId, foreign.getId(), stepRequest(null, "foreign step"));
+        var invalidItems = List.of(
+            new GroupAssignmentBatchRequest.Item("TASK", stale.getId(), null),
+            new GroupAssignmentBatchRequest.Item("STEP", staleStep.getId(), null),
+            new GroupAssignmentBatchRequest.Item("TASK", active.getId(), 4L),
+            new GroupAssignmentBatchRequest.Item("TASK", done.getId(), null),
+            new GroupAssignmentBatchRequest.Item("STEP", doneStep.getId(), null),
+            new GroupAssignmentBatchRequest.Item("TASK", foreign.getId(), null),
+            new GroupAssignmentBatchRequest.Item("STEP", foreignStep.getId(), null),
+            new GroupAssignmentBatchRequest.Item("TASK", Long.MAX_VALUE, null),
+            new GroupAssignmentBatchRequest.Item("STEP", Long.MAX_VALUE, null));
+        var before = assignmentDatabaseState();
+        for (int index = 0; index < invalidItems.size(); index++) {
+            var request = new GroupAssignmentBatchRequest(2L, List.of(
+                new GroupAssignmentBatchRequest.Item("TASK", first.getId(), null), invalidItems.get(index)));
+            error(index < 5 ? 409 : 404, () -> assignments.assign(1L, groupId, request));
+            assertEquals(before, assignmentDatabaseState(), "Failed batch item: " + invalidItems.get(index));
+        }
+    }
+
+    @Test
+    void assignmentBatchRejectsInvalidItemsDuplicatesOversizeAndInactiveTargets() {
+        var task = task(null, "unchanged");
+        var item = new GroupAssignmentBatchRequest.Item("TASK", task.getId(), null);
+        groups.leaveGroup(3L, groupId);
+        groups.removeMember(1L, groupId, 4L);
+        var before = assignmentDatabaseState();
+        var invalid = new ArrayList<GroupAssignmentBatchRequest>();
+        invalid.add(null);
+        invalid.add(new GroupAssignmentBatchRequest(null, List.of(item)));
+        invalid.add(new GroupAssignmentBatchRequest(0L, List.of(item)));
+        invalid.add(new GroupAssignmentBatchRequest(2L, null));
+        invalid.add(new GroupAssignmentBatchRequest(2L, List.of()));
+        invalid.add(new GroupAssignmentBatchRequest(2L, Arrays.asList(item, null)));
+        invalid.add(new GroupAssignmentBatchRequest(2L, List.of(item, item)));
+        invalid.add(new GroupAssignmentBatchRequest(2L, Collections.nCopies(101, item)));
+        invalid.add(new GroupAssignmentBatchRequest(2L,
+            List.of(new GroupAssignmentBatchRequest.Item("INVALID", task.getId(), null))));
+        invalid.add(new GroupAssignmentBatchRequest(2L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", 0L, null))));
+        invalid.add(new GroupAssignmentBatchRequest(2L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", null, null))));
+        for (Long target : List.of(3L, 4L, 5L)) {
+            invalid.add(new GroupAssignmentBatchRequest(target, List.of(item)));
+        }
+        for (var request : invalid) {
+            error(400, () -> assignments.assign(1L, groupId, request));
+            assertEquals(before, assignmentDatabaseState());
+        }
+    }
+
+    @Test
+    void singleTaskAndStepAssignmentNoticesCoverCreateTransferUnassignAndNoop() throws Exception {
+        var empty = task(null, "empty");
+        step(empty.getId(), null, "empty step");
+        assertTrue(assignmentNotices(3L).isEmpty());
+        var task = task(3L, "task \"quoted\"");
+        var step = step(task.getId(), 3L, "step \\ title");
+        var created = assignmentNotices(3L);
+        assertEquals(2, created.size());
+        assertEquals("ASSIGNMENT_CHANGED", created.get(0).getType());
+        assertAssignmentItem(assignmentPayload(created.get(0)).get("items").get(0), "STEP", step.getId(),
+            task.getId(), task.getTitle(), step.getTitle(), null, 3L, "ASSIGNED");
+        assertAssignmentItem(assignmentPayload(created.get(1)).get("items").get(0), "TASK", task.getId(),
+            task.getId(), task.getTitle(), task.getTitle(), null, 3L, "ASSIGNED");
+        notifications.markRead(3L, created.get(1).getId());
+        var readAt = notifications.list(3L, 0).get(1).getReadAt();
+        tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(3L));
+        steps.assign(1L, groupId, task.getId(), step.getId(), assignee(3L));
+        assertEquals(2, assignmentNotices(3L).size());
+        tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(4L));
+        steps.assign(1L, groupId, task.getId(), step.getId(), assignee(4L));
+        assertEquals(4, assignmentNotices(3L).size());
+        assertEquals(2, assignmentNotices(4L).size());
+        for (Long recipient : List.of(3L, 4L)) {
+            var changes = assignmentNotices(recipient);
+            String action = recipient.equals(3L) ? "TRANSFERRED" : "ASSIGNED";
+            assertAssignmentItem(assignmentPayload(changes.get(0)).get("items").get(0), "STEP", step.getId(),
+                task.getId(), task.getTitle(), step.getTitle(), 3L, 4L, action);
+            assertAssignmentItem(assignmentPayload(changes.get(1)).get("items").get(0), "TASK", task.getId(),
+                task.getId(), task.getTitle(), task.getTitle(), 3L, 4L, action);
+        }
+        tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(null));
+        steps.assign(1L, groupId, task.getId(), step.getId(), assignee(null));
+        var unassigned = assignmentNotices(4L);
+        assertEquals(4, unassigned.size());
+        assertAssignmentItem(assignmentPayload(unassigned.get(0)).get("items").get(0), "STEP", step.getId(),
+            task.getId(), task.getTitle(), step.getTitle(), 4L, null, "UNASSIGNED");
+        assertAssignmentItem(assignmentPayload(unassigned.get(1)).get("items").get(0), "TASK", task.getId(),
+            task.getId(), task.getTitle(), task.getTitle(), 4L, null, "UNASSIGNED");
+        tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(null));
+        steps.assign(1L, groupId, task.getId(), step.getId(), assignee(null));
+        assertEquals(4, assignmentNotices(4L).size());
+        assertTrue(assignmentNotices(1L).isEmpty());
+        assertTrue(assignmentNotices(2L).isEmpty());
+        assertEquals(readAt, notifications.list(3L, 0).stream()
+            .filter(n -> created.get(1).getId().equals(n.getId())).findFirst().orElseThrow().getReadAt());
+    }
+
+    @Test
+    void recoveryNotifiesOnlySelectedUnfinishedWorkAfterMembershipActivation() throws Exception {
+        var selected = task(3L, "selected");
+        var unselected = task(3L, "unselected");
+        var completed = task(3L, "completed parent");
+        var selectedStep = step(completed.getId(), 3L, "selected independent step");
+        var unselectedStep = step(selected.getId(), 3L, "unselected step");
+        var completedStep = step(completed.getId(), 3L, "completed step");
+        steps.complete(1L, groupId, completed.getId(), completedStep.getId(), new GroupTaskStepStatusRequest(true));
+        tasks.updateGroupTaskStatus(1L, groupId, completed.getId(), statusRequest("DONE"));
+        groups.leaveGroup(3L, groupId);
+        var request = rejoins.apply(3L, groupId);
+        var candidates = rejoins.candidates(1L, groupId, 3L);
+        int previousNotices = notifications.list(3L, 0).size();
+        rejoins.approve(1L, groupId, request.getId(), new GroupRecoveryRequest(candidates.snapshot(),
+            List.of(selected.getId()), List.of(selectedStep.getId())));
+        assertEquals("ACTIVE", access.requireMember(3L, groupId).getStatus());
+        var notices = notifications.list(3L, 0);
+        assertEquals(previousNotices + 2, notices.size());
+        assertEquals(1, notices.stream().filter(n -> "REJOIN_APPROVED".equals(n.getType())).count());
+        var restored = notices.stream().filter(n -> "ASSIGNMENTS_RESTORED".equals(n.getType())).toList();
+        assertEquals(1, restored.size());
+        var payload = assignmentPayload(restored.get(0));
+        assertEquals(2, payload.get("items").size());
+        assertAssignmentItem(payload.get("items").get(0), "TASK", selected.getId(), selected.getId(),
+            selected.getTitle(), selected.getTitle(), 3L, 3L, "RESTORED");
+        assertAssignmentItem(payload.get("items").get(1), "STEP", selectedStep.getId(), completed.getId(),
+            completed.getTitle(), selectedStep.getTitle(), 3L, 3L, "RESTORED");
+        assertNull(taskMapper.selectById(unselected.getId()).getAssigneeId());
+        assertNull(stepMapper.selectById(unselectedStep.getId()).getAssigneeId());
+        assertEquals(3L, taskMapper.selectById(completed.getId()).getAssigneeId());
+        assertEquals(3L, stepMapper.selectById(completedStep.getId()).getAssigneeId());
+        assertTrue(assignmentNotices(1L).isEmpty());
+        assertTrue(assignmentNotices(2L).isEmpty());
+    }
+
+    @Test
+    void assignmentNotificationFailureRollsBackBatchSingleCreatesTransfersAndUnassigns() {
+        var task = task(3L, "original task");
+        var step = step(task.getId(), 3L, "original step");
+        var empty = task(null, "batch task");
+        var emptyStep = step(empty.getId(), null, "batch step");
+        var before = assignmentDatabaseState();
+        // H2-only constraint injects a persistence failure after assignment writes.
+        Long existingNoticeId = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM group_notifications", Long.class);
+        jdbc.execute("ALTER TABLE group_notifications ADD CONSTRAINT reject_assignment_notice "
+            + "CHECK(id <= " + existingNoticeId + " OR type NOT IN ('ASSIGNMENT_CHANGED','ASSIGNMENTS_CHANGED'))");
+        try {
+            List<org.junit.jupiter.api.function.Executable> actions = List.of(
+                () -> tasks.createGroupTask(1L, groupId, taskRequest(3L, "failed create")),
+                () -> steps.create(1L, groupId, task.getId(), stepRequest(3L, "failed step create")),
+                () -> tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(4L)),
+                () -> steps.assign(1L, groupId, task.getId(), step.getId(), assignee(4L)),
+                () -> tasks.updateGroupTaskAssignee(1L, groupId, task.getId(), assignee(null)),
+                () -> steps.assign(1L, groupId, task.getId(), step.getId(), assignee(null)),
+                () -> assignments.assign(1L, groupId, new GroupAssignmentBatchRequest(2L, List.of(
+                    new GroupAssignmentBatchRequest.Item("TASK", empty.getId(), null),
+                    new GroupAssignmentBatchRequest.Item("STEP", emptyStep.getId(), null)))));
+            for (var action : actions) {
+                assertThrows(org.springframework.dao.DataIntegrityViolationException.class, action);
+                assertEquals(before, assignmentDatabaseState());
+            }
+        } finally {
+            jdbc.execute("ALTER TABLE group_notifications DROP CONSTRAINT reject_assignment_notice");
+        }
+    }
+
+    @Test
+    void restoredAssignmentNotificationFailureRollsBackMembershipRecoveryAndRequest() {
+        var selected = task(3L, "selected");
+        var cleared = task(3L, "would clear");
+        var clearedStep = step(cleared.getId(), 3L, "would clear step");
+        groups.leaveGroup(3L, groupId);
+        var request = rejoins.apply(3L, groupId);
+        var candidates = rejoins.candidates(1L, groupId, 3L);
+        var before = assignmentDatabaseState();
+        jdbc.execute("ALTER TABLE group_notifications ADD CONSTRAINT reject_restored_notice "
+            + "CHECK(type <> 'ASSIGNMENTS_RESTORED')");
+        try {
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () ->
+                rejoins.approve(1L, groupId, request.getId(), new GroupRecoveryRequest(candidates.snapshot(),
+                    List.of(selected.getId()), List.of())));
+        } finally {
+            jdbc.execute("ALTER TABLE group_notifications DROP CONSTRAINT reject_restored_notice");
+        }
+        assertEquals(before, assignmentDatabaseState());
+        assertEquals("LEFT", access.findMembership(3L, groupId).getStatus());
+        assertEquals("PENDING", requestMapper.selectById(request.getId()).getStatus());
+        assertEquals(3L, taskMapper.selectById(cleared.getId()).getAssigneeId());
+        assertEquals(3L, stepMapper.selectById(clearedStep.getId()).getAssigneeId());
+    }
+
+    @Test
+    void maximumAssignmentBatchSplitsUtf8PayloadsBelowMysqlTextLimitWithoutLosingItems() throws Exception {
+        String title = "\u6d4b".repeat(100);
+        groups.updateGroup(1L, groupId, new GroupUpdateRequest("\u7ec4".repeat(100), null));
+        List<GroupAssignmentBatchRequest.Item> items = new ArrayList<>();
+        for (int index = 0; index < 50; index++) {
+            var task = task(null, title);
+            var step = step(task.getId(), null, title);
+            items.add(new GroupAssignmentBatchRequest.Item("TASK", task.getId(), null));
+            items.add(new GroupAssignmentBatchRequest.Item("STEP", step.getId(), null));
+        }
+        assertEquals(100, assignments.assign(1L, groupId, new GroupAssignmentBatchRequest(2L, items)));
+        var notices = assignmentNotices(2L);
+        assertTrue(notices.size() > 1, "Oversized UTF-8 summaries must be split");
+        Set<String> received = new HashSet<>();
+        int totalItems = 0;
+        for (var notice : notices) {
+            assertTrue(notice.getPayload().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 65535);
+            var payload = new com.fasterxml.jackson.databind.ObjectMapper().readTree(notice.getPayload());
+            assertEquals("\u7ec4".repeat(100), payload.get("groupName").asText());
+            for (var item : payload.get("items")) {
+                totalItems++;
+                assertTrue(received.add(item.get("kind").asText() + ":" + item.get("id").asLong()));
+                assertEquals("ASSIGNED", item.get("change").asText());
+                assertEquals(title, item.get("title").asText());
+            }
+        }
+        assertEquals(100, totalItems);
+        assertEquals(new HashSet<>(items.stream().map(item -> item.kind() + ":" + item.id()).toList()), received);
+    }
+
+    @Test
+    void assignmentHttpContractValidatesFiltersNestedBatchItemsAndPermissions() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(assignmentController)
+            .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        var task = task(null, "HTTP assignment");
+        String path = "/api/groups/" + groupId + "/assignment-items";
+        identity(1L);
+        mvc.perform(get(path)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.page").value(1)).andExpect(jsonPath("$.size").value(20))
+            .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.pages").value(1))
+            .andExpect(jsonPath("$.records[0].kind").value("TASK"))
+            .andExpect(jsonPath("$.records[0].id").value(task.getId()))
+            .andExpect(jsonPath("$.records[0].assignmentStatus").value("UNASSIGNED"));
+        mvc.perform(get(path).param("kind", "STEP").param("assignment", "LEFT").param("size", "1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        for (var parameter : Map.of("kind", "INVALID", "assignment", "ACTIVE", "page", "0", "size", "51").entrySet()) {
+            mvc.perform(get(path).param(parameter.getKey(), parameter.getValue())).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(path).param("page", "not-a-number")).andExpect(status().isBadRequest());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        List<String> invalidBodies = List.of("{}", "{\"assigneeId\":2,\"items\":[]}",
+            "{\"assigneeId\":2,\"items\":[null]}",
+            "{\"assigneeId\":2,\"items\":[{\"kind\":\"TASK\",\"id\":0}]}",
+            "{\"assigneeId\":2,\"items\":[{\"kind\":\"INVALID\",\"id\":1}]}",
+            "{\"assigneeId\":2,\"items\":[{\"kind\":\"TASK\",\"id\":1,\"expectedAssigneeId\":-1}]}",
+            json.writeValueAsString(new GroupAssignmentBatchRequest(2L, Collections.nCopies(101,
+                new GroupAssignmentBatchRequest.Item("TASK", task.getId(), null)))));
+        var before = assignmentDatabaseState();
+        for (String body : invalidBodies) {
+            mvc.perform(patch(path).contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        }
+        assertEquals(before, assignmentDatabaseState());
+        String body = json.writeValueAsString(new GroupAssignmentBatchRequest(2L,
+            List.of(new GroupAssignmentBatchRequest.Item("TASK", task.getId(), null))));
+        identity(3L);
+        mvc.perform(get(path)).andExpect(status().isForbidden());
+        mvc.perform(patch(path).contentType("application/json").content(body)).andExpect(status().isForbidden());
+        identity(2L);
+        mvc.perform(patch(path).contentType("application/json").content(body)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.updatedCount").value(1));
+        assertEquals(2L, taskMapper.selectById(task.getId()).getAssigneeId());
+        mvc.perform(patch(path).contentType("application/json").content(body)).andExpect(status().isConflict());
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+    }
+
+    private Set<String> assignmentKeys(GroupAssignmentPageResponse page) {
+        return new HashSet<>(page.records().stream().map(row -> row.getKind() + ":" + row.getId()).toList());
+    }
+
+    private Map<String, List<Map<String, Object>>> assignmentDatabaseState() {
+        Map<String, List<Map<String, Object>>> state = new LinkedHashMap<>();
+        for (String table : List.of("group_tasks", "group_task_steps", "task_group_members",
+                "group_notifications", "group_rejoin_requests")) {
+            state.put(table, jdbc.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+        }
+        return state;
+    }
+
+    private List<GroupNotification> assignmentNotices(Long userId) {
+        return notifications.list(userId, 0).stream().filter(n -> n.getType().startsWith("ASSIGNMENT")).toList();
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode assignmentPayload(GroupNotification notice) throws Exception {
+        var payload = new com.fasterxml.jackson.databind.ObjectMapper().readTree(notice.getPayload());
+        assertEquals("team", payload.get("groupName").asText());
+        assertTrue(payload.get("items").isArray());
+        return payload;
+    }
+
+    private void assertAssignmentItem(com.fasterxml.jackson.databind.JsonNode item, String kind, Long id,
+            Long taskId, String taskTitle, String title, Long previous, Long assignee, String change) throws Exception {
+        var expected = new LinkedHashMap<String, Object>();
+        expected.put("kind", kind);
+        expected.put("id", id);
+        expected.put("taskId", taskId);
+        expected.put("taskTitle", taskTitle);
+        expected.put("title", title);
+        expected.put("previousAssigneeId", previous);
+        expected.put("previousAssigneeName", previous == null ? null : "user" + previous);
+        expected.put("assigneeId", assignee);
+        expected.put("assigneeName", assignee == null ? null : "user" + assignee);
+        expected.put("change", change);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(json.readTree(json.writeValueAsString(expected)), item);
     }
 
     private void identity(Long userId) {

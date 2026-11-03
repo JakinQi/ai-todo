@@ -73,6 +73,7 @@ const props = defineProps({
     default: null
   },
   canInvite: Boolean,
+  canViewManagement: Boolean,
   isInviteOpen: Boolean,
   isInviteSubmitting: Boolean,
   isInvitationValid: Boolean,
@@ -189,6 +190,10 @@ function closeRoleMenuOnOutsidePointer(event) {
 watch(() => props.group.id, () => {
   activeWorkspaceSection.value = 'tasks'
   openRoleMenuUserId.value = null
+})
+
+watch(() => props.canViewManagement, allowed => {
+  if (!allowed && activeWorkspaceSection.value === 'management') selectWorkspaceSection('tasks')
 })
 
 watch(() => props.createdTask?.id, (taskId) => {
@@ -314,7 +319,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
         <span>成员管理</span>
         <b>{{ members.length }}</b>
       </button>
-      <button v-if="canInvite" type="button" role="tab" :class="{ active: activeWorkspaceSection === 'management' }" :aria-selected="activeWorkspaceSection === 'management'" @click="selectWorkspaceSection('management')"><ShieldCheck :size="16" /><span>协作管理</span></button>
+      <button v-if="canViewManagement" type="button" role="tab" :class="{ active: activeWorkspaceSection === 'management' }" :aria-selected="activeWorkspaceSection === 'management'" @click="selectWorkspaceSection('management')"><ShieldCheck :size="16" /><span>协作管理</span></button>
     </nav>
 
     <Transition name="workspace-view" mode="out-in">

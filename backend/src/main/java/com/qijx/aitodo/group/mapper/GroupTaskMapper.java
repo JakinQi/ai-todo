@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.qijx.aitodo.group.dto.GroupTaskResponse;
 import com.qijx.aitodo.group.dto.GroupTaskQuery;
 import com.qijx.aitodo.group.dto.CollaborationItemResponse;
+import com.qijx.aitodo.group.dto.GroupAssignmentItemResponse;
 import com.qijx.aitodo.group.entity.GroupTask;
 
 @Mapper
@@ -128,4 +129,42 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
         """)
     Page<CollaborationItemResponse> selectMyCollaborations(Page<CollaborationItemResponse> page,
                                                          @Param("userId") Long userId);
+
+    @Select("""
+        <script>
+        SELECT work.* FROM (
+            SELECT t.id, 'TASK' AS kind, t.group_id, t.id AS task_id, t.title AS task_title,
+                   t.title, t.assignee_id, u.username AS assignee_name,
+                   CASE WHEN t.assignee_id IS NULL THEN 'UNASSIGNED' ELSE 'LEFT' END AS assignment_status,
+                   t.status, t.status AS task_status, t.updated_at
+            FROM group_tasks t
+            LEFT JOIN users u ON u.id = t.assignee_id
+            WHERE t.group_id = #{groupId} AND t.status IN ('TODO', 'IN_PROGRESS')
+                AND (t.assignee_id IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM task_group_members m WHERE m.group_id = t.group_id
+                        AND m.user_id = t.assignee_id AND m.status = 'ACTIVE'
+                ))
+            UNION ALL
+            SELECT s.id, 'STEP' AS kind, t.group_id, t.id AS task_id, t.title AS task_title,
+                   s.title, s.assignee_id, u.username AS assignee_name,
+                   CASE WHEN s.assignee_id IS NULL THEN 'UNASSIGNED' ELSE 'LEFT' END AS assignment_status,
+                   'TODO' AS status, t.status AS task_status, s.updated_at
+            FROM group_task_steps s
+            JOIN group_tasks t ON t.id = s.group_task_id
+            LEFT JOIN users u ON u.id = s.assignee_id
+            WHERE t.group_id = #{groupId} AND s.completed = false
+                AND (s.assignee_id IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM task_group_members m WHERE m.group_id = t.group_id
+                        AND m.user_id = s.assignee_id AND m.status = 'ACTIVE'
+                ))
+        ) work
+        WHERE 1 = 1
+        <if test="kind != 'ALL'">AND work.kind = #{kind}</if>
+        <if test="assignment != 'ALL'">AND work.assignment_status = #{assignment}</if>
+        ORDER BY work.task_id, work.kind, work.id
+        </script>
+        """)
+    Page<GroupAssignmentItemResponse> selectAssignmentItems(Page<GroupAssignmentItemResponse> page,
+            @Param("groupId") Long groupId, @Param("kind") String kind,
+            @Param("assignment") String assignment);
 }

@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 export function useAnchoredPopover(open, anchor, width = 320) {
   const style = ref({})
@@ -18,7 +18,8 @@ export function useAnchoredPopover(open, anchor, width = 320) {
     style.value = { position: 'fixed', left: `${left}px`, top: upward ? 'auto' : `${bounds.bottom + 10}px`, right: 'auto', bottom: upward ? `${window.innerHeight - bounds.top + 10}px` : 'auto', width: `${actualWidth}px`, maxHeight: `${Math.max(80, upward ? above : below)}px`, '--popover-origin': upward ? 'bottom right' : 'top right' }
   }
 
-  watch(open, async (value) => { if (value) { await nextTick(); reposition() } }, { flush: 'post' })
+  // Position before the caller focuses or reveals options on its next tick.
+  watch(open, (value) => { if (value) reposition() }, { flush: 'post' })
   onMounted(() => {
     window.addEventListener('resize', reposition)
     window.addEventListener('scroll', reposition, true)

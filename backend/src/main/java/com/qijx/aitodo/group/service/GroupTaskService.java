@@ -18,6 +18,7 @@ import com.qijx.aitodo.group.dto.GroupTaskResponse;
 import com.qijx.aitodo.group.dto.GroupTaskStatusUpdateRequest;
 import com.qijx.aitodo.group.dto.GroupTaskUpdateRequest;
 import com.qijx.aitodo.group.dto.GroupTaskQuery;
+import com.qijx.aitodo.group.dto.GroupAssignmentChange;
 import com.qijx.aitodo.common.dto.TaskCompletionPreview;
 import com.qijx.aitodo.group.entity.GroupTaskStep;
 import com.qijx.aitodo.group.mapper.GroupTaskStepMapper;
@@ -38,16 +39,19 @@ public class GroupTaskService {
     private final UserMapper userMapper;
     private final GroupAccessService access;
     private final GroupTaskStepMapper steps;
+    private final GroupNotificationService notifications;
 
     public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper,
                             TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper,
-                            GroupAccessService access, GroupTaskStepMapper steps){
+                            GroupAccessService access, GroupTaskStepMapper steps,
+                            GroupNotificationService notifications){
         this.groupTaskMapper = groupTaskMapper;
         this.taskGroupMapper = taskGroupMapper;
         this.taskGroupMemberMapper = taskGroupMemberMapper;
         this.userMapper = userMapper;
         this.access = access;
         this.steps = steps;
+        this.notifications = notifications;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -106,6 +110,9 @@ public class GroupTaskService {
         if(insertedRows != 1){
             throw new IllegalStateException("添加团队任务失败");
         }
+
+        notifications.notifyAssignmentChanges(group, java.util.List.of(new GroupAssignmentChange(
+            "TASK", task.getId(), task.getId(), task.getTitle(), task.getTitle(), null, task.getAssigneeId(), false)));
 
         return toResponse(task);
     }
@@ -252,19 +259,24 @@ public class GroupTaskService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskResponse updateGroupTaskAssignee(Long operatorId, Long groupId, Long taskId, GroupTaskAssigneeUpdateRequest request){
-        access.lockActiveGroup(groupId);
+        TaskGroup group = access.lockActiveGroup(groupId);
         TaskGroupMember operatorMembership = findGroupMember(operatorId, groupId);
 
         ensureAdminOrOwner(operatorMembership);
 
         GroupTask task = findGroupTask(groupId, taskId);
 
+        access.validateAssignee(groupId, request.getAssigneeId());
+        Long previousAssigneeId = task.getAssigneeId();
+        if (java.util.Objects.equals(previousAssigneeId, request.getAssigneeId())) {
+            return toResponse(task);
+        }
+
         LocalDateTime now = LocalDateTime.now();
 
         int updatedRows;
 
         if(request.getAssigneeId() != null){
-            access.validateAssignee(groupId, request.getAssigneeId());
             TaskGroupMember assigneeMembership = findGroupMember(request.getAssigneeId(), groupId);
 
             task.setAssigneeId(assigneeMembership.getUserId());
@@ -288,6 +300,10 @@ public class GroupTaskService {
         if(updatedRows != 1){
             throw new ResponseStatusException(HttpStatus.CONFLICT, "更新失败，任务状态可能已经发生变化");
         }
+
+        notifications.notifyAssignmentChanges(group, java.util.List.of(new GroupAssignmentChange(
+            "TASK", task.getId(), task.getId(), task.getTitle(), task.getTitle(),
+            previousAssigneeId, task.getAssigneeId(), false)));
 
         return toResponse(task);
     }

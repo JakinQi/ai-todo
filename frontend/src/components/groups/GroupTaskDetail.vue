@@ -64,6 +64,7 @@ const emit = defineEmits([
   'save',
   'status-change',
   'assignee-change',
+  'assignment-changed',
   'delete',
   'clear-error',
   'resize-start',
@@ -279,7 +280,7 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
           </div>
         </header>
 
-        <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" :focus-step-id="focusStepId" />
+        <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" :focus-step-id="focusStepId" @assignment-changed="emit('assignment-changed')" />
 
         <div class="property-stack group-task-property-stack">
           <section class="property-item status-item" :class="{ expanded: expandedSection === 'status', readonly: !canUpdateStatus }">

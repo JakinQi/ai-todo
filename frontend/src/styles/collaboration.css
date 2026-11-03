@@ -213,6 +213,60 @@ body.dialog-layer-open { overflow: hidden; }
   cursor: pointer;
 }
 
+.notification-group-name, .notification-assignment-items small {
+  display: block;
+  margin-top: 5px;
+  color: #7f9aa7;
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.notification-assignment-items {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.notification-assignment-details > summary {
+  color: #5d7f91;
+  font-weight: 600;
+}
+
+.notification-assignment-items > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  color: #6c93a4;
+  background: #f2f7f9;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-assignment-items > button:hover {
+  background: #e5f1f7;
+}
+
+.notification-assignment-items > button > span {
+  min-width: 0;
+}
+
+.notification-assignment-items > button > svg {
+  flex-shrink: 0;
+}
+
+.notification-assignment-items strong {
+  font-size: 12px;
+}
+
 .lifecycle-empty {
   margin: 13px 0;
   color: #9caeb7;
@@ -335,6 +389,110 @@ body.dialog-layer-open { overflow: hidden; }
   color: #7593a1;
   font-size: 12px;
   font-weight: 650;
+}
+
+.assignment-filters, .assignment-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.assignment-filters > .team-filter-field {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.assignment-toolbar > .glass-select-trigger {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.assignment-toolbar > span {
+  color: #7f9aa7;
+  font-size: 11px;
+}
+
+.assignment-toolbar > button:not(.glass-select-trigger), .assignment-row > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  color: #7295a5;
+  background: #edf5f8;
+  border: 1px solid #dfecf2;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.assignment-management button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.assignment-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid #e7eef1;
+}
+
+.assignment-row > input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #719aaa;
+}
+
+.assignment-readonly {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.assignment-management.readonly .assignment-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.assignment-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assignment-copy > small {
+  color: #7f9aa7;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.assignment-item-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0;
+  color: #587b8b;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.assignment-item-link > svg {
+  flex-shrink: 0;
 }
 
 .archive-control {

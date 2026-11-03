@@ -1,13 +1,14 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Archive, ArrowRightLeft, Check, RefreshCw, Save, UserMinus, UserPlus, X } from '@lucide/vue'
 import ConfirmationDialog from '../common/ConfirmationDialog.vue'
 import GroupWorkloadDialog from './GroupWorkloadDialog.vue'
+import GroupAssignmentManagement from './GroupAssignmentManagement.vue'
 import { createGroupInvitation, updateGroup } from '../../services/api'
 import { archiveGroup, proposeOwnershipTransfer, getDeparturePreview, removeGroupMember, listPendingRejoinRequests, listFormerMembers, getRecoveryCandidates, approveRejoinRequest, rejectRejoinRequest, cancelGroupInvitation } from '../../services/groupLifecycle'
 
 const props = defineProps({ group: { type: Object, required: true }, members: { type: Array, default: () => [] }, userId: { required: true } })
-const emit = defineEmits(['changed', 'archived', 'updated'])
+const emit = defineEmits(['changed', 'archived', 'updated', 'open-task'])
 const profile = reactive({ name: '', description: '' })
 watch(() => [props.group.id, props.group.name, props.group.description], () => {
   profile.name = props.group.name || ''
@@ -16,7 +17,10 @@ watch(() => [props.group.id, props.group.name, props.group.description], () => {
 const requests = ref([])
 const former = ref([])
 const loading = ref(false)
-const pending = ref(false)
+const operationPending = ref(false)
+const assignmentBusy = ref(false)
+const assignmentRefreshKey = ref(0)
+const pending = computed(() => operationPending.value || assignmentBusy.value)
 const error = ref('')
 const message = ref('')
 const action = ref(null)
@@ -25,16 +29,22 @@ const confirm = ref(null)
 const sentInvitation = ref(null)
 let generation = 0
 const owner = computed(() => props.group.currentUserRole === 'OWNER')
+const readonly = computed(() => props.group.status === 'ARCHIVED')
 const canRemove = member => String(member.userId) !== String(props.userId) && member.role !== 'OWNER' && (owner.value || member.role === 'MEMBER')
 const memberName = id => props.members.find(m => String(m.userId) === String(id))?.username || former.value.find(m => String(m.userId) === String(id))?.username || `成员 #${id}`
 
 async function load() {
   const id = ++generation
+  if (readonly.value) {
+    loading.value = false
+    assignmentRefreshKey.value++
+    return
+  }
   loading.value = true
   error.value = ''
   try {
     const [pendingRequests, formerMembers] = await Promise.all([listPendingRejoinRequests(props.group.id), listFormerMembers(props.group.id)])
-    if (id === generation) { requests.value = pendingRequests; former.value = formerMembers }
+    if (id === generation) { requests.value = pendingRequests; former.value = formerMembers; assignmentRefreshKey.value++ }
   } catch (e) { if (id === generation) error.value = e.message }
   finally { if (id === generation) loading.value = false }
 }
@@ -49,12 +59,12 @@ async function preview(kind, member, request = null) {
   } catch (e) { error.value = e.message }
 }
 async function run(actionFn) {
-  if (pending.value) return
-  pending.value = true
+  if (pending.value || readonly.value) return
+  operationPending.value = true
   error.value = ''; message.value = ''
   try { await actionFn() }
   catch (e) { error.value = e.message }
-  finally { pending.value = false }
+  finally { operationPending.value = false }
 }
 function saveProfile() {
   if (!profile.name.trim() || props.group.status === 'ARCHIVED') return
@@ -101,13 +111,16 @@ function executeConfirmation() {
     await load(); emit('changed')
   })
 }
-watch(() => props.group.id, () => { requests.value = []; former.value = []; action.value = null; confirm.value = null; sentInvitation.value = null; void load() }, { immediate: true })
+watch(() => [props.group.id, props.group.status], () => { requests.value = []; former.value = []; action.value = null; confirm.value = null; sentInvitation.value = null; error.value = ''; message.value = ''; void load() }, { immediate: true })
+onBeforeUnmount(() => { generation++ })
 </script>
 <template>
   <section class="group-management">
     <header class="lifecycle-section-heading"><h3>协作管理</h3><button type="button" :disabled="pending || loading" aria-label="刷新协作管理" @click="load"><RefreshCw :size="15" /></button></header>
     <p v-if="error && !action && !confirm" class="notice error" role="alert">{{ error }}</p><p v-if="message" class="lifecycle-success"><Check :size="14" />{{ message }}</p>
     <p v-if="loading" class="lifecycle-empty">正在读取协作状态…</p>
+    <GroupAssignmentManagement :group="group" :members="members" :refresh-key="assignmentRefreshKey" :disabled="operationPending" @busy="assignmentBusy = $event" @changed="emit('changed')" @open-task="emit('open-task', $event)" />
+    <template v-if="!readonly">
     <form class="group-profile-edit" @submit.prevent="saveProfile">
       <h4>工作组资料</h4>
       <label>名称<input v-model="profile.name" required maxlength="100" :disabled="pending" aria-label="工作组名称" /></label>
@@ -121,5 +134,6 @@ watch(() => props.group.id, () => { requests.value = []; former.value = []; acti
     <section v-if="owner" class="archive-control"><div><h4>解散工作组</h4><p>保留历史数据，并冻结所有组内操作。</p></div><button class="lifecycle-danger" type="button" :disabled="pending" @click="ask('archive')"><Archive :size="14" />解散并归档</button></section>
     <GroupWorkloadDialog :open="Boolean(action)" :title="action ? `${action.kind === 'remove' ? '移除' : action.kind === 'approve' ? '批准' : '重新邀请'} ${action.member.username}` : ''" :workload="workload" :selecting="action?.kind !== 'remove'" :pending="pending" :error="error" :confirm-label="action?.kind === 'remove' ? '确认移除' : action?.kind === 'approve' ? '批准并应用选择' : '发送邀请'" @close="!pending && (action = null)" @reload="preview(action.kind, action.member, action.request)" @confirm="confirmWorkload" />
     <ConfirmationDialog :open="Boolean(confirm)" :content="confirmationContent" :pending="pending" :error-message="error" @close="!pending && (confirm = null)" @confirm="executeConfirmation" />
+    </template>
   </section>
 </template>

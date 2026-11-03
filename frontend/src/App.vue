@@ -459,8 +459,12 @@ const isGroupFormValid = computed(() => {
 })
 const selectedGroupRole = computed(() => groupRoleLabel(selectedGroup.value?.currentUserRole))
 const isSelectedGroupArchived = computed(() => selectedGroup.value?.status === 'ARCHIVED')
+const canViewGroupManagement = computed(() => (
+  ['OWNER', 'ADMIN'].includes(selectedGroup.value?.currentUserRole) &&
+  (!selectedGroup.value?.membershipStatus || selectedGroup.value.membershipStatus === 'ACTIVE')
+))
 const canInviteGroupMember = computed(() => (
-  !isSelectedGroupArchived.value && (selectedGroup.value?.currentUserRole === 'OWNER' || selectedGroup.value?.currentUserRole === 'ADMIN')
+  !isSelectedGroupArchived.value && canViewGroupManagement.value
 ))
 const canCreateGroupTask = computed(() => canInviteGroupMember.value)
 const canManageSelectedGroupTask = computed(() => canCreateGroupTask.value)
@@ -3042,6 +3046,7 @@ async function handleUpdateGroupTaskAssignee(assigneeId) {
 
   try {
     const updated = await updateGroupTaskAssignee(groupId, taskId, assigneeId)
+    void collaborationRef.value?.refresh()
 
     if (String(selectedGroup.value?.id) === String(groupId)) {
       replaceGroupTask(updated)
@@ -3187,8 +3192,9 @@ async function selectGroup(group) {
 
 async function openCollaborationTask({ group, task, stepId }) {
   await selectGroup(group)
+  if (String(selectedGroup.value?.id) !== String(group.id)) return
   await openGroupTaskDetail(task)
-  collaborationFocusStepId.value = stepId
+  if (String(selectedGroup.value?.id) === String(group.id) && String(selectedGroupTask.value?.id) === String(task.id)) collaborationFocusStepId.value = stepId
 }
 
 function applyGroupProfile(updated) {
@@ -3423,6 +3429,7 @@ async function handleCreateGroupTask() {
 
   try {
     const created = await createGroupTask(groupId, payload)
+    void collaborationRef.value?.refresh()
 
     if (String(selectedGroup.value?.id) === String(groupId)) {
       createdGroupTask.value = created
@@ -3486,9 +3493,20 @@ function closeCollaborationCenter() {
 }
 
 async function refreshCurrentGroup() {
+  const groupId = selectedGroup.value?.id
+  const requestId = ++groupDetailRequestId
   await refreshGroups()
-  if (selectedGroup.value) await selectGroup(selectedGroup.value)
   void collaborationRef.value?.refresh()
+  if (!groupId || requestId !== groupDetailRequestId || String(selectedGroup.value?.id) !== String(groupId)) return
+  const [detailResult, membersResult] = await Promise.allSettled([getGroup(groupId), listGroupMembers(groupId), refreshGroupTasks()])
+  if (requestId !== groupDetailRequestId || String(selectedGroup.value?.id) !== String(groupId)) return
+  const errors = []
+  if (detailResult.status === 'fulfilled') applyGroupProfile(detailResult.value)
+  else errors.push(detailResult.reason?.message || '工作组详情加载失败。')
+  if (membersResult.status === 'fulfilled') groupMembers.value = membersResult.value
+  else errors.push(membersResult.reason?.message || '成员列表加载失败。')
+  groupDetailError.value = errors.join('；')
+  isGroupDetailLoading.value = false
 }
 
 async function handleGroupArchived() {
@@ -3605,7 +3623,7 @@ function updateCreateStep(stepId, title) {
       @open-collaboration="openCollaborationCenter"
     />
 
-    <CollaborationCenter ref="collaborationRef" :open="isCollaborationOpen" :user-id="user.id" :groups="groups" @close="closeCollaborationCenter" @open-group="selectGroup" @changed="refreshCurrentGroup" @unread-count="collaborationUnread = $event" />
+    <CollaborationCenter ref="collaborationRef" :open="isCollaborationOpen" :user-id="user.id" :groups="groups" @close="closeCollaborationCenter" @open-group="selectGroup" @open-task="openCollaborationTask" @changed="refreshCurrentGroup" @unread-count="collaborationUnread = $event" />
 
     <GroupWorkloadDialog :open="Boolean(groupLeaveCandidate)" :title="`退出 ${groupLeaveCandidate?.name || '工作组'}`" :workload="groupLeavePreview" :pending="isGroupLeaving" :error="deleteDialogError" confirm-label="确认退出" @reload="openGroupLeaveConfirm" @close="groupLeaveCandidate = null; syncBodyModalState()" @confirm="confirmLeaveGroup" />
 
@@ -3651,6 +3669,7 @@ function updateCreateStep(stepId, title) {
         :task-filters="groupTaskFilters"
         :selected-task-id="selectedGroupTask?.id"
         :can-invite="canInviteGroupMember"
+        :can-view-management="canViewGroupManagement"
         :is-invite-open="isGroupInviteOpen"
         :is-invite-submitting="isGroupInviteSubmitting"
         :is-invitation-valid="isInvitationValid"
@@ -3680,7 +3699,7 @@ function updateCreateStep(stepId, title) {
         @filter-tasks="filterGroupTasks"
       >
         <template #management>
-          <GroupManagement v-if="canInviteGroupMember" :group="selectedGroup" :members="groupMembers" :user-id="user.id" @changed="refreshCurrentGroup" @archived="handleGroupArchived" @updated="applyGroupProfile" />
+          <GroupManagement v-if="canViewGroupManagement" :group="selectedGroup" :members="groupMembers" :user-id="user.id" @changed="refreshCurrentGroup" @archived="handleGroupArchived" @updated="applyGroupProfile" @open-task="openCollaborationTask" />
         </template>
       </GroupWorkspace>
 
@@ -3869,6 +3888,7 @@ function updateCreateStep(stepId, title) {
       @save="handleUpdateGroupTask"
       @status-change="handleUpdateGroupTaskStatus"
       @assignee-change="handleUpdateGroupTaskAssignee"
+      @assignment-changed="collaborationRef?.refresh()"
       @delete="openGroupTaskDeleteConfirm"
       @clear-error="groupTaskDetailError = ''"
       @resize-start="startDetailResize"

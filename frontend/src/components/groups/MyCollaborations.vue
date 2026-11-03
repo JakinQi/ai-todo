@@ -1,7 +1,8 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, ListChecks, Menu, RefreshCw, UsersRound } from '@lucide/vue'
-import { listMyCollaborations, getGroup, getGroupTask } from '../../services/api'
+import { listMyCollaborations } from '../../services/api'
+import { getGroupAssignmentTarget } from '../../services/groupLifecycle'
 import { formatDueAt } from '../../utils/dateTime'
 import { statusText, priorityText } from '../../utils/tasks'
 
@@ -43,10 +44,8 @@ async function open(item) {
   error.value = ''
   const id = generation
   try {
-    const [group, task] = await Promise.all([getGroup(item.groupId), getGroupTask(item.groupId, item.taskId)])
-    let stepId = null
-    if (item.kind === 'STEP') stepId = item.id
-    if (id === generation) emit('open-task', { group, task, stepId })
+    const target = await getGroupAssignmentTarget(item.groupId, item)
+    if (id === generation) emit('open-task', target)
   } catch (e) {
     if (id !== generation) return
     if ([403, 404, 409].includes(e.status)) await load()

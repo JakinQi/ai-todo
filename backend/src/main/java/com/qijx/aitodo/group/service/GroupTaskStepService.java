@@ -18,11 +18,14 @@ public class GroupTaskStepService {
     private final GroupTaskMapper tasks;
     private final GroupTaskStepMapper steps;
     private final GroupAccessService access;
+    private final GroupNotificationService notifications;
 
-    public GroupTaskStepService(GroupTaskMapper tasks, GroupTaskStepMapper steps, GroupAccessService access) {
+    public GroupTaskStepService(GroupTaskMapper tasks, GroupTaskStepMapper steps, GroupAccessService access,
+            GroupNotificationService notifications) {
         this.tasks = tasks;
         this.steps = steps;
         this.access = access;
+        this.notifications = notifications;
     }
 
     public List<GroupTaskStepResponse> list(Long userId, Long groupId, Long taskId) {
@@ -33,7 +36,7 @@ public class GroupTaskStepService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskStepResponse create(Long userId, Long groupId, Long taskId, GroupTaskStepCreateRequest request) {
-        access.lockActiveGroup(groupId);
+        TaskGroup group = access.lockActiveGroup(groupId);
         TaskGroupMember member = access.requireMember(userId, groupId);
         GroupTask task = findTask(groupId, taskId);
         ensureCanManage(member, task);
@@ -48,6 +51,8 @@ public class GroupTaskStepService {
         step.setCreatedAt(LocalDateTime.now());
         step.setUpdatedAt(step.getCreatedAt());
         requireChanged(steps.insert(step));
+        notifications.notifyAssignmentChanges(group, List.of(new GroupAssignmentChange(
+            "STEP", step.getId(), taskId, task.getTitle(), step.getTitle(), null, step.getAssigneeId(), false)));
         return response(groupId, taskId, step.getId());
     }
 
@@ -76,15 +81,22 @@ public class GroupTaskStepService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupTaskStepResponse assign(Long userId, Long groupId, Long taskId, Long stepId,
                                         GroupTaskAssigneeUpdateRequest request) {
-        access.lockActiveGroup(groupId);
+        TaskGroup group = access.lockActiveGroup(groupId);
         TaskGroupMember member = access.requireMember(userId, groupId);
-        ensureCanManage(member, findTask(groupId, taskId));
-        findStep(taskId, stepId);
+        GroupTask task = findTask(groupId, taskId);
+        ensureCanManage(member, task);
+        GroupTaskStep step = findStep(taskId, stepId);
         access.validateAssignee(groupId, request.getAssigneeId());
+        if (java.util.Objects.equals(step.getAssigneeId(), request.getAssigneeId())) {
+            return response(groupId, taskId, stepId);
+        }
         requireChanged(steps.update(null, new LambdaUpdateWrapper<GroupTaskStep>()
             .eq(GroupTaskStep::getId, stepId).eq(GroupTaskStep::getGroupTaskId, taskId)
             .set(GroupTaskStep::getAssigneeId, request.getAssigneeId())
             .set(GroupTaskStep::getUpdatedAt, LocalDateTime.now())));
+        notifications.notifyAssignmentChanges(group, List.of(new GroupAssignmentChange(
+            "STEP", stepId, taskId, task.getTitle(), step.getTitle(), step.getAssigneeId(),
+            request.getAssigneeId(), false)));
         return response(groupId, taskId, stepId);
     }
 

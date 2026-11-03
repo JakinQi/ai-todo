@@ -6,6 +6,7 @@ import ConfirmationDialog from '../common/ConfirmationDialog.vue'
 import { listGroupTaskSteps, createGroupTaskStep, updateGroupTaskStep, assignGroupTaskStep, completeGroupTaskStep, deleteGroupTaskStep } from '../../services/groupLifecycle'
 
 const props = defineProps({ groupId: { required: true }, task: { type: Object, required: true }, userId: { required: true }, members: { type: Array, default: () => [] }, canManage: Boolean, readonly: Boolean, focusStepId: { type: [String, Number], default: null } })
+const emit = defineEmits(['assignment-changed'])
 const steps = ref([])
 const loading = ref(false)
 const pending = ref(false)
@@ -36,21 +37,24 @@ async function load() {
   catch (e) { if (id === requestId) error.value = e.message }
   finally { if (id === requestId) loading.value = false }
 }
-async function mutate(action) {
+async function mutate(action, assignmentChanged = false) {
   if (pending.value || props.readonly) return
   pending.value = true
   error.value = ''
   const groupId = props.groupId, taskId = props.task.id
   try {
     await action(groupId, taskId)
-    if (groupId === props.groupId && taskId === props.task.id) await load()
+    if (groupId === props.groupId && taskId === props.task.id) {
+      if (assignmentChanged) emit('assignment-changed')
+      await load()
+    }
   } catch (e) { if (groupId === props.groupId && taskId === props.task.id) error.value = e.message }
   finally { pending.value = false }
 }
 function create() {
   if (!title.value.trim() || !props.canManage) return
   const payload = { title: title.value.trim(), assigneeId: assignee.value, stepOrder: Math.max(-1, ...steps.value.map(step => step.stepOrder)) + 1 }
-  void mutate(async (g, t) => { await createGroupTaskStep(g, t, payload); title.value = ''; assignee.value = null })
+  void mutate(async (g, t) => { await createGroupTaskStep(g, t, payload); title.value = ''; assignee.value = null }, true)
 }
 function startEdit(step) { editing.value = step.id; editTitle.value = step.title; editOrder.value = step.stepOrder }
 function save(step) {
@@ -80,7 +84,7 @@ watch([() => props.groupId, () => props.task.id], () => { steps.value = []; edit
       <div class="team-step-content">
         <template v-if="editing === step.id"><input v-model="editTitle" maxlength="100" aria-label="步骤标题" @keydown.enter.stop.prevent="save(step)" /><label class="step-order-label">顺序<input v-model.number="editOrder" type="number" min="0" step="1" aria-label="步骤顺序" /></label></template>
         <template v-else><strong :class="{ done: step.completed }">{{ step.title }}</strong><small>顺序 {{ step.stepOrder + 1 }} · {{ step.assigneeName || '未分配' }}{{ step.assigneeLeft ? ' · 已退出' : '' }}</small></template>
-        <MemberPicker v-if="canManage && !readonly" :model-value="step.assigneeId" :members="members" :fallback-name="step.assigneeLeft ? `${step.assigneeName} · 已退出` : ''" :disabled="pending" :label="`分配步骤 ${step.title}`" @update:model-value="mutate((g,t) => assignGroupTaskStep(g,t,step.id,$event))" />
+        <MemberPicker v-if="canManage && !readonly" :model-value="step.assigneeId" :members="members" :fallback-name="step.assigneeLeft ? `${step.assigneeName} · 已退出` : ''" :disabled="pending" :label="`分配步骤 ${step.title}`" @update:model-value="mutate((g,t) => assignGroupTaskStep(g,t,step.id,$event), true)" />
       </div>
       <div v-if="canManage && !readonly" class="team-step-actions">
         <button v-if="editing === step.id" type="button" aria-label="保存步骤" :disabled="pending || !editTitle.trim()" @click="save(step)"><Save :size="14" /></button>

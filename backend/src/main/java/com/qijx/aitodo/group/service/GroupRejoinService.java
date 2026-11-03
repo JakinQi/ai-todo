@@ -109,7 +109,7 @@ public class GroupRejoinService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void activateFormerMember(Long userId, Long groupId, GroupRecoveryRequest selection) {
-        access.lockActiveGroup(groupId);
+        TaskGroup group = access.lockActiveGroup(groupId);
         TaskGroupMember member = requireFormerMember(userId, groupId);
         GroupWorkloadResponse current = workload.find(groupId, userId);
         workload.applyRecovery(current, selection);
@@ -118,6 +118,20 @@ public class GroupRejoinService {
             .set(TaskGroupMember::getStatus, "ACTIVE").set(TaskGroupMember::getRole, "MEMBER")
             .set(TaskGroupMember::getJoinedAt, LocalDateTime.now()).set(TaskGroupMember::getLeftAt, null)
             .set(TaskGroupMember::getMembershipVersion, member.getMembershipVersion() + 1)));
+        List<GroupAssignmentChange> restored = new java.util.ArrayList<>();
+        for (var task : current.tasks()) {
+            if (selection.restoreTaskIds().contains(task.id())) {
+                restored.add(new GroupAssignmentChange("TASK", task.id(), task.id(), task.title(),
+                    task.title(), userId, userId, true));
+            }
+        }
+        for (var step : current.steps()) {
+            if (selection.restoreStepIds().contains(step.id())) {
+                restored.add(new GroupAssignmentChange("STEP", step.id(), step.taskId(), step.taskTitle(),
+                    step.title(), userId, userId, true));
+            }
+        }
+        notifications.notifyAssignmentChanges(group, restored);
         requests.update(null, new LambdaUpdateWrapper<GroupRejoinRequest>()
             .eq(GroupRejoinRequest::getGroupId, groupId).eq(GroupRejoinRequest::getUserId, userId)
             .eq(GroupRejoinRequest::getStatus, "PENDING").set(GroupRejoinRequest::getStatus, "CANCELLED")
