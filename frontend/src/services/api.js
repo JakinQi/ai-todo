@@ -38,6 +38,10 @@ export async function request(path, options = {}) {
     throw error
   }
 
+  if (options.method && options.method !== 'GET' && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('ai-todo:write', { detail: { path, method: options.method } }))
+  }
+
   return data
 }
 

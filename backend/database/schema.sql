@@ -8,20 +8,47 @@ CREATE TABLE users(
     updated_at DATETIME NOT NULL
 );
 
+CREATE TABLE task_recurrence_rules(
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id BIGINT NOT NULL,
+    title VARCHAR(100) NOT NULL,
+    description VARCHAR(100) NULL,
+    priority VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    frequency VARCHAR(20) NOT NULL,
+    weekday_mask INT NOT NULL DEFAULT 0,
+    month_day INT NULL,
+    start_date DATE NOT NULL,
+    due_time TIME NULL,
+    end_date DATE NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    eligible_from DATE NOT NULL,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    INDEX idx_recurrence_rules_user (user_id),
+    INDEX idx_recurrence_rules_status (status),
+    CONSTRAINT fk_recurrence_rules_user FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
 CREATE TABLE tasks(
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     user_id BIGINT NOT NULL,
-    title VARCHAR(50) NOT NULL,
+    title VARCHAR(100) NOT NULL,
     description TEXT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'TODO',
     priority VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
     due_at DATETIME NULL,
+    completed_at DATETIME NULL,
+    recurrence_rule_id BIGINT NULL,
+    occurrence_date DATE NULL,
+    recurrence_label VARCHAR(100) NULL,
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
 
     INDEX idx_tasks_user_id (user_id),
     INDEX idx_tasks_user_status (user_id, status),
-    CONSTRAINT fk_tasks_user_id FOREIGN KEY (user_id) REFERENCES users(id)
+    INDEX idx_tasks_recurrence_rule (recurrence_rule_id),
+    CONSTRAINT fk_tasks_user_id FOREIGN KEY (user_id) REFERENCES users(id),
+    CONSTRAINT fk_tasks_recurrence_rule FOREIGN KEY (recurrence_rule_id) REFERENCES task_recurrence_rules(id)
 );
 
 CREATE TABLE task_steps(
@@ -36,6 +63,29 @@ CREATE TABLE task_steps(
     CONSTRAINT fk_task_steps_task_id
     FOREIGN KEY (task_id) REFERENCES tasks(id)
     ON DELETE CASCADE
+);
+
+CREATE TABLE task_recurrence_steps(
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    rule_id BIGINT NOT NULL,
+    position INT NOT NULL,
+    title VARCHAR(100) NOT NULL,
+    CONSTRAINT uk_recurrence_steps_position UNIQUE (rule_id, position),
+    CONSTRAINT fk_recurrence_steps_rule FOREIGN KEY (rule_id) REFERENCES task_recurrence_rules(id)
+        ON DELETE CASCADE
+);
+
+-- Deleting an instance clears task_id but must never remove its reservation.
+CREATE TABLE task_recurrence_occurrences(
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    rule_id BIGINT NOT NULL,
+    occurrence_date DATE NOT NULL,
+    task_id BIGINT NULL,
+    created_at DATETIME NOT NULL,
+    CONSTRAINT uk_recurrence_occurrence UNIQUE (rule_id, occurrence_date),
+    CONSTRAINT fk_recurrence_occurrence_rule FOREIGN KEY (rule_id) REFERENCES task_recurrence_rules(id),
+    CONSTRAINT fk_recurrence_occurrence_task FOREIGN KEY (task_id) REFERENCES tasks(id)
+        ON DELETE SET NULL
 );
 
 CREATE TABLE ai_call_logs(
@@ -153,6 +203,7 @@ CREATE TABLE group_tasks(
     status VARCHAR(15) NOT NULL DEFAULT 'TODO',
     priority VARCHAR(10) NOT NULL DEFAULT 'MEDIUM',
     due_at DATETIME DEFAULT NULL,
+    completed_at DATETIME DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 
@@ -184,6 +235,7 @@ CREATE TABLE group_task_steps(
     title VARCHAR(100) NOT NULL,
     completed TINYINT(1) NOT NULL DEFAULT 0,
     step_order INT NOT NULL,
+    completed_at DATETIME DEFAULT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP,
@@ -250,4 +302,16 @@ CREATE TABLE group_notifications (
     INDEX idx_notification_user_id (user_id, id),
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (group_id) REFERENCES task_groups(id)
+);
+
+CREATE TABLE today_plan_items (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    plan_date DATE NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    resource_id BIGINT NOT NULL,
+    membership_version BIGINT DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_today_plan_user_date_item UNIQUE (user_id, plan_date, kind, resource_id),
+    CONSTRAINT fk_today_plan_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

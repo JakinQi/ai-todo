@@ -16,6 +16,7 @@ public class GroupTaskStep {
     private Long assigneeId;
     private String title;
     private Boolean completed;
+    private LocalDateTime completedAt;
     private Integer stepOrder;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

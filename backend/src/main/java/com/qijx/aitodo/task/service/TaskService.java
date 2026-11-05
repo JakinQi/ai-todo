@@ -1,6 +1,8 @@
 package com.qijx.aitodo.task.service;
 
 import java.time.Duration;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -11,6 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -41,6 +45,7 @@ public class TaskService {
 
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private Clock taskClock = Clock.system(ZoneId.of("Asia/Shanghai"));
 
     public TaskService(
         TaskMapper taskMapper,
@@ -52,8 +57,13 @@ public class TaskService {
         this.taskStepMapper = taskStepMapper;
     }
 
+    @Autowired(required = false)
+    public void setTaskClock(Clock taskClock) {
+        this.taskClock = taskClock;
+    }
+
     public TaskResponse createTask(Long userId, TaskCreateRequest request){
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(taskClock);
 
         Task task = new Task();
 
@@ -137,15 +147,12 @@ public class TaskService {
         return toResponse(task);
     }
 
+    @Transactional
     public TaskResponse updateTask(Long userId, Long taskId, TaskUpdateRequest request){
         if (Boolean.TRUE.equals(request.getClearDueAt()) && request.getDueAt() != null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能同时设置和清除截止时间");
         }
-        Task task = taskMapper.selectOne(
-            new LambdaQueryWrapper<Task>()
-                    .eq(Task::getId, taskId)
-                    .eq(Task::getUserId, userId)
-        );
+        Task task = taskMapper.selectOwnedForUpdate(userId, taskId);
 
         if(task == null){
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不存在");
@@ -172,7 +179,7 @@ public class TaskService {
             task.setDueAt(request.getDueAt());
         }
 
-        task.setUpdatedAt(LocalDateTime.now());
+        task.setUpdatedAt(LocalDateTime.now(taskClock));
 
         LambdaUpdateWrapper<Task> update = new LambdaUpdateWrapper<Task>()
             .eq(Task::getId, taskId).eq(Task::getUserId, userId);
@@ -195,21 +202,28 @@ public class TaskService {
         return new TaskCompletionPreview(taskId, unfinished);
     }
 
+    @Transactional
     public TaskResponse updateTaskStatus(Long userId, Long taskId, TaskStatusUpdateRequest request){
-        Task task = taskMapper.selectOne(
-            new LambdaQueryWrapper<Task>()
-                    .eq(Task::getId, taskId)
-                    .eq(Task::getUserId, userId)
-        );
+        Task task = taskMapper.selectOwnedForUpdate(userId, taskId);
 
         if(task == null){
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "任务不存在");
         }
 
-        task.setStatus(resolveStatus(request.getStatus()));
-        task.setUpdatedAt(LocalDateTime.now());
+        String status = resolveStatus(request.getStatus());
+        LocalDateTime now = LocalDateTime.now(taskClock);
+        if ("DONE".equals(status) && !"DONE".equals(task.getStatus())) {
+            task.setCompletedAt(now);
+        } else if (!"DONE".equals(status)) {
+            task.setCompletedAt(null);
+        }
+        task.setStatus(status);
+        task.setUpdatedAt(now);
 
-        taskMapper.updateById(task);
+        taskMapper.update(null, new LambdaUpdateWrapper<Task>()
+            .eq(Task::getId, taskId).eq(Task::getUserId, userId)
+            .set(Task::getStatus, status).set(Task::getUpdatedAt, now)
+            .set(Task::getCompletedAt, task.getCompletedAt()));
 
         invalidateTaskStatsCache(userId);
 
@@ -241,7 +255,7 @@ public class TaskService {
             return cachedResponse;
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(taskClock);
         LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
         LocalDateTime tomorrowStart = todayStart.plusDays(1);
 
@@ -265,7 +279,7 @@ public class TaskService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "提醒时间范围应在1-1440分钟之间");
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(taskClock);
         LocalDateTime deadline = now.plusMinutes(minutes);
 
         List<Task> tasks = taskMapper.selectList(
@@ -315,6 +329,9 @@ public class TaskService {
         response.setStatus(task.getStatus());
         response.setPriority(task.getPriority());
         response.setDueAt(task.getDueAt());
+        response.setRecurrenceRuleId(task.getRecurrenceRuleId());
+        response.setOccurrenceDate(task.getOccurrenceDate());
+        response.setRecurrenceLabel(task.getRecurrenceLabel());
         response.setCreatedAt(task.getCreatedAt());
         response.setUpdatedAt(task.getUpdatedAt());
 

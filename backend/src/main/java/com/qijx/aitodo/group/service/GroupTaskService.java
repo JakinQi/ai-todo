@@ -1,6 +1,7 @@
 package com.qijx.aitodo.group.service;
 
 import java.time.LocalDateTime;
+import java.time.Clock;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -40,11 +41,12 @@ public class GroupTaskService {
     private final GroupAccessService access;
     private final GroupTaskStepMapper steps;
     private final GroupNotificationService notifications;
+    private final Clock clock;
 
     public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper,
                             TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper,
                             GroupAccessService access, GroupTaskStepMapper steps,
-                            GroupNotificationService notifications){
+                            GroupNotificationService notifications, Clock clock){
         this.groupTaskMapper = groupTaskMapper;
         this.taskGroupMapper = taskGroupMapper;
         this.taskGroupMemberMapper = taskGroupMemberMapper;
@@ -52,6 +54,7 @@ public class GroupTaskService {
         this.access = access;
         this.steps = steps;
         this.notifications = notifications;
+        this.clock = clock;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -243,12 +246,23 @@ public class GroupTaskService {
 
         String normalizedStatus = resolveStatus(request.getStatus());
 
+        if (!normalizedStatus.equals(task.getStatus())) {
+            if ("DONE".equals(normalizedStatus)) {
+                task.setCompletedAt(LocalDateTime.now(clock));
+            } else {
+                task.setCompletedAt(null);
+            }
+        }
         task.setStatus(normalizedStatus);
 
         LocalDateTime now = LocalDateTime.now();
         task.setUpdatedAt(now);
 
-        int updatedRows = groupTaskMapper.updateById(task);
+        LambdaUpdateWrapper<GroupTask> statusUpdate = new LambdaUpdateWrapper<GroupTask>()
+            .eq(GroupTask::getId, taskId).eq(GroupTask::getGroupId, groupId)
+            .set(GroupTask::getStatus, normalizedStatus).set(GroupTask::getCompletedAt, task.getCompletedAt())
+            .set(GroupTask::getUpdatedAt, now);
+        int updatedRows = groupTaskMapper.update(null, statusUpdate);
 
         if(updatedRows != 1){
             throw new ResponseStatusException(HttpStatus.CONFLICT, "更新失败，任务状态可能已经发生变化");

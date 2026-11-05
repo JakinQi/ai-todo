@@ -30,6 +30,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.web.server.ResponseStatusException;
 import com.qijx.aitodo.common.config.MybatisPlusConfig;
+import com.qijx.aitodo.common.config.TaskTimeConfig;
 import com.qijx.aitodo.group.controller.*;
 import com.qijx.aitodo.group.dto.*;
 import com.qijx.aitodo.group.entity.*;
@@ -42,7 +43,7 @@ class GroupLifecycleIntegrationTest {
     @EnableTransactionManagement
     @ComponentScan("com.qijx.aitodo.group")
     @MapperScan({"com.qijx.aitodo.group.mapper", "com.qijx.aitodo.user.mapper", "com.qijx.aitodo.task.mapper"})
-    @Import(MybatisPlusConfig.class)
+    @Import({MybatisPlusConfig.class, TaskTimeConfig.class})
     static class Config {
         @Bean
         com.qijx.aitodo.task.service.TaskService personalTasks(com.qijx.aitodo.task.mapper.TaskMapper tasks,

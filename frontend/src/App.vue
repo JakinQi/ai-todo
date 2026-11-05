@@ -11,10 +11,18 @@ import InvitationCenter from './components/groups/InvitationCenter.vue'
 import AppSidebar from './components/layout/AppSidebar.vue'
 import TaskWorkspace from './components/tasks/TaskWorkspace.vue'
 import TaskComposer from './components/tasks/TaskComposer.vue'
+import TodayList from './components/tasks/TodayList.vue'
+import TodayButton from './components/tasks/TodayButton.vue'
+import RecurrenceSettings from './components/tasks/RecurrenceSettings.vue'
+import RecurrenceManager from './components/tasks/RecurrenceManager.vue'
+import RecurrencePanel from './components/tasks/RecurrencePanel.vue'
+import { useToday } from './composables/useToday'
+import { createRecurrence } from './services/planning'
+import { assignmentFromToday, recurrenceBody, recurrenceDefaults, recurrenceError } from './utils/planning'
 import DueWheelPicker from './components/common/DueWheelPicker.vue'
 import { useResizablePanel } from './composables/useResizablePanel'
 import { useAiHistory } from './composables/useAiHistory'
-import { getDeparturePreview, cancelGroupInvitation } from './services/groupLifecycle'
+import { getDeparturePreview, cancelGroupInvitation, completeGroupTaskStep, getGroupAssignmentTarget } from './services/groupLifecycle'
 import {
   AlignLeft,
   BatteryMedium,
@@ -120,6 +128,12 @@ const groupTaskFilters = reactive({ keyword: '', status: '', assigneeFilter: 'AL
 
 const authMode = ref('login')
 const user = ref(null)
+const todayPlan = useToday(user)
+const todayBusy = ref(false)
+let todayActionId = 0
+const recurrenceEnabled = ref(false)
+const createRecurrenceSettings = ref(recurrenceDefaults())
+const addCreatedToToday = ref(true)
 const { history: aiHistory, record: recordAiHistory } = useAiHistory(user)
 const aiView = ref('plan')
 const aiActiveEntryId = ref('')
@@ -517,7 +531,6 @@ const statusOptions = [
 ]
 
 const activeTaskSnapshot = computed(() => allTasksSnapshot.value.filter((task) => task.status !== 'DONE'))
-const todayTaskSnapshot = computed(() => activeTaskSnapshot.value.filter(isTaskDueToday))
 const plannedTaskSnapshot = computed(() => activeTaskSnapshot.value.filter((task) => Boolean(task.dueAt)))
 const importantTaskSnapshot = computed(() => activeTaskSnapshot.value.filter((task) => task.priority === 'HIGH'))
 const inProgressTaskSnapshot = computed(() => allTasksSnapshot.value.filter((task) => task.status === 'IN_PROGRESS'))
@@ -525,7 +538,7 @@ const doneTaskSnapshot = computed(() => allTasksSnapshot.value.filter((task) => 
 
 const views = computed(() => [
   { key: 'all', label: '全部任务', icon: ListTodo, count: allTasksSnapshot.value.length },
-  { key: 'today', label: '我的一天', icon: Sparkles, count: todayTaskSnapshot.value.length },
+  { key: 'today', label: '今日待办', icon: Sparkles, count: todayPlan.data.value.remaining },
   { key: 'planned', label: '计划内', icon: CalendarDays, count: plannedTaskSnapshot.value.length },
   { key: 'important', label: '重要', icon: Star, count: importantTaskSnapshot.value.length },
   { key: 'progress', label: '进行中', icon: RefreshCw, count: inProgressTaskSnapshot.value.length },
@@ -533,7 +546,7 @@ const views = computed(() => [
   { key: 'collaboration', label: '我的协作事项', icon: UsersRound, count: null }
 ])
 
-const todayKey = computed(() => toLocalDateKey(new Date()))
+const todayKey = computed(() => todayPlan.clockDate.value)
 const duePresetOptions = computed(() => [
   {
     value: 'today',
@@ -686,6 +699,10 @@ const visibleTaskGroups = computed(() => {
 })
 
 const currentView = computed(() => views.value.find((item) => item.key === activeView.value) || views.value[0])
+const workspaceToday = computed(() => {
+  if (activeView.value !== 'today') return null
+  return { ...todayPlan.data.value, date: todayPlan.data.value.date || todayPlan.clockDate.value }
+})
 const isLogin = computed(() => authMode.value === 'login')
 const isAuthValid = computed(() => {
   if (isLogin.value) {
@@ -744,6 +761,10 @@ watch(query, () => {
   }, 320)
 })
 
+watch(recurrenceEnabled, enabled => {
+  if (enabled) taskForm.status = 'TODO'
+})
+
 watch(aiMessage, () => {
   if (aiError.value) {
     aiError.value = ''
@@ -781,6 +802,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  todayActionId++
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   document.removeEventListener('keydown', handleDocumentKeydown)
   window.clearTimeout(searchTimer)
@@ -967,7 +989,7 @@ async function handleCreateTask() {
 
   const due = resolveCreateDueValues()
 
-  if (due.error) {
+  if (due.error && !recurrenceEnabled.value) {
     composerError.value = due.error
     isComposerOpen.value = true
     isCreateCustomDueOpen.value = true
@@ -1004,6 +1026,14 @@ async function handleCreateTask() {
     stepTitles
   }
 
+  creation.addToToday = activeView.value === 'today' && addCreatedToToday.value
+  if (recurrenceEnabled.value) {
+    const body = recurrenceBody(taskForm, createRecurrenceSettings.value, stepTitles)
+    composerError.value = recurrenceError(body)
+    if (composerError.value) { isComposerOpen.value = true; return }
+    return submitRecurrenceCreation(body, creation.addToToday)
+  }
+
   if (requestedStatus === 'DONE' && stepTitles.length > 0) {
     completionCheckId++
     completionChecking.value = false
@@ -1021,7 +1051,7 @@ async function handleCreateTask() {
   return submitTaskCreation(creation)
 }
 
-async function submitTaskCreation({ payload, requestedStatus, stepTitles }) {
+async function submitTaskCreation({ payload, requestedStatus, stepTitles, addToToday }) {
   if (isTaskSubmitting.value) return false
 
   isTaskSubmitting.value = true
@@ -1047,6 +1077,11 @@ async function submitTaskCreation({ payload, requestedStatus, stepTitles }) {
     const createdSteps = stepBatchResult.createdSteps
     const failedStatus = statusResult?.status === 'rejected'
     const failedSteps = Boolean(stepBatchResult.error)
+    let todayFailure = ''
+    if (addToToday && requestedStatus !== 'DONE') {
+      try { await todayPlan.setManual('PERSONAL', created.id, true) }
+      catch (error) { todayFailure = error.message }
+    }
 
     syncTaskStepStats(created.id, createdSteps)
     resetTaskForm()
@@ -1056,13 +1091,14 @@ async function submitTaskCreation({ payload, requestedStatus, stepTitles }) {
     await nextTick()
     filterMenuRef.value?.scrollToTop()
 
-    if (failedStatus || failedSteps) {
+    if (failedStatus || failedSteps || todayFailure) {
       const failures = [
         ...(failedStatus ? [`状态未保存：${statusResult.reason?.message || '请稍后重试'}`] : []),
         ...(failedSteps
           ? [`还有 ${stepBatchResult.unsavedStepCount} 个执行步骤未保存：${stepBatchResult.error.message || '请稍后重试'}`]
           : [])
       ]
+      if (todayFailure) failures.push(`今日计划未保存：${todayFailure}`)
       errorMessage.value = `任务已创建，但${failures.join('；')}。请打开任务后补充。`
     }
     return true
@@ -1072,6 +1108,91 @@ async function submitTaskCreation({ payload, requestedStatus, stepTitles }) {
   } finally {
     isTaskSubmitting.value = false
   }
+}
+
+async function submitRecurrenceCreation(body, addToToday) {
+  if (isTaskSubmitting.value) return false
+  const owner = user.value?.id
+  isTaskSubmitting.value = true
+  try {
+    const result = await createRecurrence(body)
+    if (owner !== user.value?.id) return false
+    // The atomic rule creation is already saved; a failed Today request must not retry it.
+    resetTaskForm()
+    isComposerOpen.value = false
+    let todayFailure = ''
+    if (result.task && addToToday) {
+      try { await todayPlan.setManual('PERSONAL', result.task.id, true) }
+      catch (error) { todayFailure = error.message }
+    }
+    if (owner !== user.value?.id) return false
+    await refreshTasks()
+    if (owner !== user.value?.id) return false
+    successMessage.value = '重复计划已创建'
+    if (!result.task) successMessage.value = '重复计划已创建，将从下一次有效日期生成任务。'
+    if (result.rule?.status === 'STOPPED') successMessage.value = '重复计划已保存为已停止，日期范围内没有待生成的任务。'
+    if (todayFailure) errorMessage.value = `重复计划已创建，但今日计划未保存：${todayFailure}`
+    return true
+  } catch (error) {
+    if (owner === user.value?.id) composerError.value = error.message
+    return false
+  } finally {
+    if (owner === user.value?.id) isTaskSubmitting.value = false
+  }
+}
+
+async function openTodayItem(item) {
+  if (todayBusy.value) return
+  if (item.kind === 'PERSONAL') return openTaskDetail(item)
+  const id = ++todayActionId
+  const owner = user.value?.id
+  todayBusy.value = true
+  errorMessage.value = ''
+  try {
+    const target = await getGroupAssignmentTarget(item.groupId, assignmentFromToday(item))
+    if (id !== todayActionId || owner !== user.value?.id) return
+    await openCollaborationTask(target)
+  } catch (error) {
+    if (id === todayActionId && owner === user.value?.id) {
+      errorMessage.value = error.message
+      void todayPlan.refresh()
+    }
+  } finally {
+    if (id === todayActionId) todayBusy.value = false
+  }
+}
+
+async function completeTodayItem(item, confirmed = false) {
+  if (todayBusy.value || completionChecking.value || personalStatusSaving.value) return false
+  if (item.kind === 'PERSONAL') return handleStatusChange(item, 'DONE', confirmed)
+  if (item.kind === 'GROUP_TASK' && !confirmed && !await checkCompletion('TODAY_GROUP', item, item.groupId)) return false
+  const owner = user.value?.id
+  todayBusy.value = true
+  errorMessage.value = ''
+  try {
+    if (item.kind === 'GROUP_STEP') await completeGroupTaskStep(item.groupId, item.taskId, item.id, true)
+    else await updateGroupTaskStatus(item.groupId, item.id, 'DONE')
+    if (owner !== user.value?.id) return false
+    await todayPlan.refresh()
+    return true
+  } catch (error) {
+    if (owner === user.value?.id) {
+      errorMessage.value = error.message
+      void todayPlan.refresh()
+    }
+    return false
+  } finally {
+    if (owner === user.value?.id) todayBusy.value = false
+  }
+}
+
+async function handleRecurrenceChanged(result) {
+  const owner = user.value?.id
+  const taskId = selectedTask.value?.id
+  if (result?.task && result.task.id === taskId) selectedTask.value = result.task
+  await refreshTasks()
+  if (owner !== user.value?.id) return
+  if (taskId && selectedTask.value?.id === taskId) await openTaskDetail(selectedTask.value)
 }
 
 async function createTaskStepBatches(taskId, titles) {
@@ -1310,13 +1431,14 @@ async function refreshTasks() {
     removeOrphanedTaskStepStats()
 
     if (selectedTask.value) {
-      const latest = tasks.value.find((task) => task.id === selectedTask.value.id)
+      const latest = allTasksSnapshot.value.find((task) => task.id === selectedTask.value.id)
       selectedTask.value = latest || null
     }
 
     await Promise.all([
       refreshTaskStats(),
-      refreshTaskReminders()
+      refreshTaskReminders(),
+      todayPlan.refresh()
     ])
   } catch (error) {
     errorMessage.value = error.message || '任务加载失败，请稍后重试。'
@@ -1511,6 +1633,8 @@ function switchAuthMode(mode) {
 }
 
 function logout() {
+  todayActionId++
+  todayBusy.value = false
   cancelCompletionPreview()
   closeAiAdvisor()
   isComposerOpen.value = false
@@ -1536,6 +1660,7 @@ function logout() {
   groupDetailRequestId += 1
   localStorage.removeItem('aiTodoToken')
   user.value = null
+  activeView.value = 'all'
   tasks.value = []
   allTasksSnapshot.value = []
   taskStepStatsById.clear()
@@ -1605,6 +1730,8 @@ function confirmDialogAction() {
 }
 
 async function selectView(key) {
+  todayActionId++
+  todayBusy.value = false
   cancelCompletionPreview()
   if (isGroupTaskSubmitting.value) {
     return
@@ -1652,6 +1779,7 @@ async function selectView(key) {
 
 async function setListStatus(status) {
   listFilters.status = status
+  if (activeView.value === 'today') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -1659,6 +1787,7 @@ async function setListStatus(status) {
 
 async function setListPriority(priority) {
   listFilters.priority = priority
+  if (activeView.value === 'today') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -1668,12 +1797,14 @@ async function clearListFilters() {
   listFilters.status = ''
   listFilters.priority = ''
   query.value = ''
+  if (activeView.value === 'today') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
 }
 
 async function applyKeywordSearch() {
+  if (activeView.value === 'today') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -2176,7 +2307,7 @@ async function checkCompletion(kind, task, groupId = null) {
   completionError.value = ''
   try {
     let preview
-    if (kind === 'GROUP') preview = await getGroupTaskCompletionPreview(groupId, task.id)
+    if (kind === 'GROUP' || kind === 'TODAY_GROUP') preview = await getGroupTaskCompletionPreview(groupId, task.id)
     else preview = await getTaskCompletionPreview(task.id)
     if (id !== completionCheckId || user.value?.id !== currentUserId) return false
     if (String(preview?.taskId) !== String(task.id) || !Number.isInteger(preview?.unfinishedStepCount) || preview.unfinishedStepCount < 0) {
@@ -2210,6 +2341,9 @@ async function confirmTaskCompletion() {
     if (candidate.kind === 'PERSONAL_CREATE') {
       success = await submitTaskCreation(candidate.creation)
       completionError.value = composerError.value
+    } else if (candidate.kind === 'TODAY_GROUP') {
+      success = await completeTodayItem(candidate.task, true)
+      completionError.value = errorMessage.value
     } else if (candidate.kind === 'GROUP') {
       if (selectedGroup.value?.id !== candidate.groupId || selectedGroupTask.value?.id !== candidate.task.id) {
         completionCandidate.value = null
@@ -3469,9 +3603,7 @@ async function openComposer() {
 }
 
 function prepareTaskDraft() {
-  if (activeView.value === 'today' && !hasCreateDueValue.value && !taskForm.title.trim()) {
-    setCreateDueParts(todayKey.value, '23:59')
-  }
+  // A Today plan is independent of the task deadline.
 }
 
 function closeComposer() {
@@ -3527,6 +3659,9 @@ async function handleCancelSentInvitation() {
 }
 
 function resetTaskForm() {
+  recurrenceEnabled.value = false
+  createRecurrenceSettings.value = recurrenceDefaults()
+  addCreatedToToday.value = true
   taskForm.title = ''
   taskForm.description = ''
   taskForm.status = 'TODO'
@@ -3713,6 +3848,8 @@ function updateCreateStep(stepId, title) {
         v-model:completed-group-open="isCompletedGroupOpen"
         :pending-invitation-count="pendingInvitationCount"
         :current-view="currentView"
+        :today="workspaceToday"
+        :success-message="successMessage"
         :reminders="reminders"
         :has-list-filters="hasListFilters"
         :has-server-query="hasServerQuery"
@@ -3746,6 +3883,12 @@ function updateCreateStep(stepId, title) {
         @change-page="changePage"
         @change-page-size="changePageSize"
       >
+        <template #today>
+          <TodayList :query="query" :filters="listFilters" :busy="todayBusy || completionChecking || personalStatusSaving || completionSubmitting" @open="openTodayItem" @complete="completeTodayItem" />
+        </template>
+        <template #recurrences>
+          <RecurrenceManager @changed="handleRecurrenceChanged" />
+        </template>
         <template #assistant>
           <AiAdvisor
             ref="aiMessageInputRef"
@@ -3794,6 +3937,7 @@ function updateCreateStep(stepId, title) {
             :date-parts="createDateParts"
             :time-parts="createTimeParts"
             :step-drafts="createStepDrafts"
+            :recurring="recurrenceEnabled"
             @open="openComposer"
             @activate="prepareTaskDraft"
             @close="closeComposer"
@@ -3806,7 +3950,15 @@ function updateCreateStep(stepId, title) {
             @add-step="addCreateStep"
             @remove-step="removeCreateStep"
             @update-step="updateCreateStep"
-          />
+          >
+            <template #repeat>
+              <label class="recurrence-enable"><input v-model="recurrenceEnabled" type="checkbox" />重复任务</label>
+              <RecurrenceSettings v-if="recurrenceEnabled" v-model="createRecurrenceSettings" :disabled="isTaskSubmitting" />
+            </template>
+            <template #today-plan>
+              <label v-if="activeView === 'today'" class="composer-today-plan"><input v-model="addCreatedToToday" type="checkbox" :disabled="!recurrenceEnabled && taskForm.status === 'DONE'" />加入今日计划</label>
+            </template>
+          </TaskComposer>
         </template>
       </TaskWorkspace>
 
@@ -3947,6 +4099,9 @@ function updateCreateStep(stepId, title) {
         </header>
 
         <p v-if="detailError" class="notice error">{{ detailError }}</p>
+
+        <div class="personal-planning-toolbar"><TodayButton v-if="selectedTask.status !== 'DONE'" kind="PERSONAL" :id="selectedTask.id" :disabled="isDetailLoading || isDetailSaving || personalStatusSaving" /><span v-if="selectedTask.recurrenceLabel" class="recurrence-badge">{{ selectedTask.recurrenceLabel }}</span></div>
+        <RecurrencePanel :key="selectedTask.id" :task="selectedTask" :disabled="isDetailLoading || isDetailSaving || isStepListLoading" @changed="handleRecurrenceChanged" />
 
         <form class="detail-form" @submit.prevent="handleUpdateTask">
         <label class="detail-title-field">

@@ -1,5 +1,6 @@
 <script setup>
 import DueWheelPicker from '../common/DueWheelPicker.vue'
+import TodayButton from '../tasks/TodayButton.vue'
 import {
   AlignLeft,
   CalendarDays,
@@ -279,6 +280,8 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
             </span>
           </div>
         </header>
+
+        <TodayButton v-if="!readonly && task.status !== 'DONE' && String(task.assigneeId) === String(userId)" kind="GROUP_TASK" :id="task.id" :disabled="isBusy" />
 
         <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" :focus-step-id="focusStepId" @assignment-changed="emit('assignment-changed')" />
 

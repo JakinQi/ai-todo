@@ -1,6 +1,7 @@
 package com.qijx.aitodo.group.service;
 
 import java.time.LocalDateTime;
+import java.time.Clock;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,13 +20,15 @@ public class GroupTaskStepService {
     private final GroupTaskStepMapper steps;
     private final GroupAccessService access;
     private final GroupNotificationService notifications;
+    private final Clock clock;
 
     public GroupTaskStepService(GroupTaskMapper tasks, GroupTaskStepMapper steps, GroupAccessService access,
-            GroupNotificationService notifications) {
+            GroupNotificationService notifications, Clock clock) {
         this.tasks = tasks;
         this.steps = steps;
         this.access = access;
         this.notifications = notifications;
+        this.clock = clock;
     }
 
     public List<GroupTaskStepResponse> list(Long userId, Long groupId, Long taskId) {
@@ -110,9 +113,19 @@ public class GroupTaskStepService {
         if (!canManage(member, task) && !userId.equals(step.getAssigneeId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能执行自己负责的步骤");
         }
+        if (!request.completed().equals(step.getCompleted())) {
+            if (request.completed()) {
+                step.setCompletedAt(LocalDateTime.now(clock));
+            } else {
+                step.setCompletedAt(null);
+            }
+        }
         step.setCompleted(request.completed());
         step.setUpdatedAt(LocalDateTime.now());
-        requireChanged(steps.updateById(step));
+        requireChanged(steps.update(null, new LambdaUpdateWrapper<GroupTaskStep>()
+            .eq(GroupTaskStep::getId, stepId).eq(GroupTaskStep::getGroupTaskId, taskId)
+            .set(GroupTaskStep::getCompleted, step.getCompleted()).set(GroupTaskStep::getCompletedAt, step.getCompletedAt())
+            .set(GroupTaskStep::getUpdatedAt, step.getUpdatedAt())));
         return response(groupId, taskId, stepId);
     }
 

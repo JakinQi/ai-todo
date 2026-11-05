@@ -26,6 +26,8 @@ public class GroupTask {
 
     private String status;
 
+    private LocalDateTime completedAt;
+
     private String priority;
 
     private LocalDateTime dueAt;

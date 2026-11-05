@@ -5,6 +5,7 @@ import { listMyCollaborations } from '../../services/api'
 import { getGroupAssignmentTarget } from '../../services/groupLifecycle'
 import { formatDueAt } from '../../utils/dateTime'
 import { statusText, priorityText } from '../../utils/tasks'
+import TodayButton from '../tasks/TodayButton.vue'
 
 const emit = defineEmits(['open-sidebar', 'open-task'])
 const items = ref([])
@@ -53,6 +54,10 @@ async function open(item) {
   } finally { opening.value = false }
 }
 function onFocus() { if (!opening.value) void load() }
+function todayKind(item) {
+  if (item.kind === 'STEP') return 'GROUP_STEP'
+  return 'GROUP_TASK'
+}
 onMounted(() => { void load(); window.addEventListener('focus', onFocus) })
 onBeforeUnmount(() => { generation++; window.removeEventListener('focus', onFocus) })
 </script>
@@ -65,11 +70,14 @@ onBeforeUnmount(() => { generation++; window.removeEventListener('focus', onFocu
   <p v-if="loading" class="lifecycle-empty" role="status">正在读取协作事项…</p>
   <p v-else-if="!items.length && !error" class="lifecycle-empty">当前没有分配给你的未完成协作事项。</p>
   <section v-else class="my-collaborations" aria-label="未完成协作事项">
-    <button v-for="item in items" :key="`${item.kind}-${item.id}`" type="button" class="collaboration-work-row" :disabled="opening" @click="open(item)">
+    <article v-for="item in items" :key="`${item.kind}-${item.id}`" class="collaboration-planning-row">
+    <button type="button" class="collaboration-work-row" :disabled="opening" @click="open(item)">
       <ListChecks v-if="item.kind === 'STEP'" :size="18" /><UsersRound v-else :size="18" />
       <span class="collaboration-work-copy"><small>{{ item.groupName }} · {{ item.kind === 'STEP' ? '步骤' : '团队任务' }}</small><strong>{{ item.title }}</strong><small v-if="item.kind === 'STEP'">{{ item.taskTitle }} · 父任务{{ statusText(item.taskStatus) }}</small></span>
       <span class="collaboration-work-meta"><span>{{ statusText(item.status) }} · {{ priorityText(item.priority) }}优先级</span><span><CalendarDays :size="13" />{{ formatDueAt(item.dueAt) }}</span></span><ArrowRight :size="16" />
     </button>
+    <TodayButton :kind="todayKind(item)" :id="item.id" :disabled="opening" />
+    </article>
   </section>
   </div>
   <nav v-if="pages > 1" class="collaboration-pagination" aria-label="协作事项分页"><button type="button" :disabled="page <= 1 || loading" aria-label="上一页" @click="load(page - 1)"><ChevronLeft :size="17" /></button><span>{{ page }} / {{ pages }}</span><button type="button" :disabled="page >= pages || loading" aria-label="下一页" @click="load(page + 1)"><ChevronRight :size="17" /></button></nav>

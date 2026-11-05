@@ -1,6 +1,7 @@
 package com.qijx.aitodo.task.entity;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -25,6 +26,14 @@ public class Task {
     private String priority;
 
     private LocalDateTime dueAt;
+
+    private LocalDateTime completedAt;
+
+    private Long recurrenceRuleId;
+
+    private LocalDate occurrenceDate;
+
+    private String recurrenceLabel;
 
     private LocalDateTime createdAt;
 

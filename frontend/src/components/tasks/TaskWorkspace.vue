@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useAnchoredPopover } from '../../composables/useAnchoredPopover'
 import VueDraggable from 'vuedraggable'
 import GlassSelect from '../common/GlassSelect.vue'
+import TodayButton from './TodayButton.vue'
 import {
   Bell,
   CalendarDays,
@@ -17,6 +18,7 @@ import {
   ListTodo,
   Menu,
   RefreshCw,
+  Repeat2,
   Search,
   SlidersHorizontal,
   X
@@ -25,6 +27,8 @@ import { formatDueAt } from '../../utils/dateTime'
 import { isTaskOverdue, priorityText, statusText } from '../../utils/tasks'
 
 defineProps({
+  today: { type: Object, default: null },
+  successMessage: { type: String, default: '' },
   statusBusy: Boolean,
   pendingInvitationCount: {
     type: Number,
@@ -138,7 +142,8 @@ defineExpose({
         <Menu :size="20" />
         <b v-if="pendingInvitationCount">{{ pendingInvitationCount > 99 ? '99+' : pendingInvitationCount }}</b>
       </button>
-      <p class="date-line">{{ new Date().toLocaleDateString('zh-CN', { weekday: 'long', month: 'long', day: 'numeric' }) }}</p>
+      <p v-if="today" class="date-line">{{ today.date }} · 上海时间</p>
+      <p v-else class="date-line">{{ new Date().toLocaleDateString('zh-CN', { weekday: 'long', month: 'long', day: 'numeric' }) }}</p>
       <h1>{{ currentView.label }}</h1>
     </div>
 
@@ -255,7 +260,10 @@ defineExpose({
 
   </header>
 
-  <div class="board-summary" aria-label="任务概览">
+  <div v-if="today" class="board-summary" aria-label="今日待办概览">
+    <span><b>{{ today.total }}</b> 今日总计</span><span><b>{{ today.completed }}</b> 今日已完成</span><span><b>{{ today.remaining }}</b> 剩余</span>
+  </div>
+  <div v-else class="board-summary" aria-label="任务概览">
     <span><b>{{ stats.total }}</b> 当前视图</span>
     <span><b>{{ stats.todo }}</b> 待办</span>
     <span><b>{{ stats.dueToday }}</b> 今天截止</span>
@@ -266,12 +274,15 @@ defineExpose({
   <div class="task-assistant-slot"><slot name="assistant" /></div>
   <div ref="listScrollRef" class="task-workspace-scroll">
 
+  <p v-if="successMessage" class="notice success" role="status">{{ successMessage }}</p>
+
   <div v-if="errorMessage" class="notice error list-error" role="alert">
     <span>{{ errorMessage }}</span>
     <button type="button" @click="emit('retry')">重试</button>
   </div>
 
-  <div v-if="isLoading" class="task-list">
+  <slot v-if="today" name="today" />
+  <div v-else-if="isLoading" class="task-list">
     <template v-for="index in 5" :key="index">
       <div class="task-skeleton" aria-hidden="true">
         <span></span>
@@ -370,6 +381,7 @@ defineExpose({
               <div class="task-content">
                 <div class="task-title-row">
                   <h2>{{ task.title }}</h2>
+                  <span v-if="task.recurrenceLabel" class="recurrence-badge"><Repeat2 :size="12" />{{ task.recurrenceLabel }}</span>
                   <span
                     class="task-priority-mark"
                     :class="`priority-${task.priority || 'MEDIUM'}`"
@@ -413,6 +425,7 @@ defineExpose({
                 </div>
               </div>
               <div class="task-meta">
+                <TodayButton v-if="task.status !== 'DONE'" kind="PERSONAL" :id="task.id" :disabled="statusBusy" />
                 <span v-if="task.dueAt" class="task-due" :class="{ overdue: isTaskOverdue(task) }">
                   <CalendarDays :size="14" />
                   {{ formatDueAt(task.dueAt) }}
@@ -434,12 +447,14 @@ defineExpose({
     </section>
   </div>
 
+  <slot name="recurrences" />
+
   </div>
 
   </div>
 
   <div class="task-bottom-area">
-  <div v-if="page.pages > 1 || page.total > 10" class="pagination-bar">
+  <div v-if="!today && (page.pages > 1 || page.total > 10)" class="pagination-bar">
     <div class="page-info">
       <span>共 {{ page.total }} 条</span>
       <strong>{{ page.page }} / {{ page.pages || 1 }}</strong>

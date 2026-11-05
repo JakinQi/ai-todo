@@ -2,11 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, ListChecks, Pencil, Plus, RefreshCw, Save, Trash2, X } from '@lucide/vue'
 import MemberPicker from '../common/MemberPicker.vue'
+import TodayButton from '../tasks/TodayButton.vue'
 import ConfirmationDialog from '../common/ConfirmationDialog.vue'
 import { listGroupTaskSteps, createGroupTaskStep, updateGroupTaskStep, assignGroupTaskStep, completeGroupTaskStep, deleteGroupTaskStep } from '../../services/groupLifecycle'
 
 const props = defineProps({ groupId: { required: true }, task: { type: Object, required: true }, userId: { required: true }, members: { type: Array, default: () => [] }, canManage: Boolean, readonly: Boolean, focusStepId: { type: [String, Number], default: null } })
-const emit = defineEmits(['assignment-changed'])
+const emit = defineEmits(['assignment-changed', 'changed'])
 const steps = ref([])
 const loading = ref(false)
 const pending = ref(false)
@@ -44,6 +45,7 @@ async function mutate(action, assignmentChanged = false) {
   const groupId = props.groupId, taskId = props.task.id
   try {
     await action(groupId, taskId)
+    emit('changed')
     if (groupId === props.groupId && taskId === props.task.id) {
       if (assignmentChanged) emit('assignment-changed')
       await load()
@@ -86,6 +88,7 @@ watch([() => props.groupId, () => props.task.id], () => { steps.value = []; edit
         <template v-else><strong :class="{ done: step.completed }">{{ step.title }}</strong><small>顺序 {{ step.stepOrder + 1 }} · {{ step.assigneeName || '未分配' }}{{ step.assigneeLeft ? ' · 已退出' : '' }}</small></template>
         <MemberPicker v-if="canManage && !readonly" :model-value="step.assigneeId" :members="members" :fallback-name="step.assigneeLeft ? `${step.assigneeName} · 已退出` : ''" :disabled="pending" :label="`分配步骤 ${step.title}`" @update:model-value="mutate((g,t) => assignGroupTaskStep(g,t,step.id,$event), true)" />
       </div>
+      <TodayButton v-if="!readonly && !step.completed && String(step.assigneeId) === String(userId)" kind="GROUP_STEP" :id="step.id" :disabled="pending || loading" />
       <div v-if="canManage && !readonly" class="team-step-actions">
         <button v-if="editing === step.id" type="button" aria-label="保存步骤" :disabled="pending || !editTitle.trim()" @click="save(step)"><Save :size="14" /></button>
         <button v-else type="button" :aria-label="`编辑步骤 ${step.title}`" :disabled="pending" @click="startEdit(step)"><Pencil :size="14" /></button>

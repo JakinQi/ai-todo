@@ -18,7 +18,8 @@ const props = defineProps({
   customDueOpen: Boolean,
   dateParts: { type: Object, required: true },
   timeParts: { type: Object, required: true },
-  stepDrafts: { type: Array, default: () => [] }
+  stepDrafts: { type: Array, default: () => [] },
+  recurring: Boolean
 })
 const emit = defineEmits(['open', 'close', 'activate', 'submit', 'clear-error', 'clear-due', 'apply-due-preset', 'toggle-custom-due', 'due-change', 'add-step', 'remove-step', 'update-step'])
 const title = defineModel('title', { type: String, default: '' })
@@ -65,7 +66,7 @@ defineExpose({ focus: () => titleInput.value?.focus({ preventScroll: true }) })
                     <div class="dock-choice-row">
                       <span>状态</span>
                       <div class="dock-choices" aria-label="新任务状态">
-                        <button v-for="option in statusOptions" :key="option.value" type="button" :class="{ active: status === option.value }" :aria-pressed="status === option.value" @click="status = option.value">
+                        <button v-for="option in statusOptions" :key="option.value" type="button" :class="{ active: status === option.value }" :disabled="recurring" :aria-pressed="status === option.value" @click="status = option.value">
                           <Circle v-if="option.value === 'TODO'" :size="13" /><RefreshCw v-else-if="option.value === 'IN_PROGRESS'" :size="13" /><Check v-else :size="13" />{{ option.label }}
                         </button>
                       </div>
@@ -77,7 +78,8 @@ defineExpose({ focus: () => titleInput.value?.focus({ preventScroll: true }) })
                       </div>
                     </div>
 
-                    <section class="dock-due-fields">
+                    <slot name="repeat" />
+                    <section v-if="!recurring" class="dock-due-fields">
                       <header><span><CalendarDays :size="15" />截止时间</span><button v-if="hasDueValue" type="button" @click="emit('clear-due')">清除</button><small>{{ dueLabel }}</small></header>
                       <div class="dock-due-presets">
                         <button v-for="preset in duePresets" :key="preset.value" type="button" :class="{ active: isDuePresetActive(preset.value) }" :aria-pressed="isDuePresetActive(preset.value)" @click="emit('apply-due-preset', preset.value)">{{ preset.label }}</button>
@@ -107,6 +109,7 @@ defineExpose({ focus: () => titleInput.value?.focus({ preventScroll: true }) })
           </div>
         </Transition>
 
+        <slot name="today-plan" />
         <p v-if="errorMessage" class="notice error dock-create-error" role="alert">{{ errorMessage }}</p>
         <div class="dock-capture-row">
           <span class="dock-capture-mark"><RefreshCw v-if="submitting" class="spin-icon" :size="19" /><Plus v-else :size="21" /></span>
