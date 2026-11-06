@@ -37,10 +37,14 @@ public class TodayService {
     }
 
     public TodayResponse list(Long userId) {
+        return listForDate(userId, LocalDate.now(clock));
+    }
+
+    public TodayResponse listForDate(Long userId, LocalDate date) {
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDate date = now.toLocalDate();
-        List<TodayItemResponse> eligible = plans.selectToday(userId, date, date.atStartOfDay(),
-            date.plusDays(1).atStartOfDay());
+        boolean isToday = date.equals(now.toLocalDate());
+        List<TodayItemResponse> eligible = plans.selectForDate(userId, date, date.atStartOfDay(),
+            date.plusDays(1).atStartOfDay(), isToday);
         List<TodayItemResponse> records = new ArrayList<>();
         long completed = 0;
         for (TodayItemResponse item : eligible) {
@@ -49,8 +53,11 @@ public class TodayService {
                 continue;
             }
             item.setCategory("MANUAL");
+            if (item.getRecurrenceRuleId() != null && date.equals(item.getOccurrenceDate())) {
+                item.setCategory("RECURRENCE");
+            }
             if (item.getDueAt() != null) {
-                if (item.getDueAt().isBefore(now)) {
+                if (isToday && item.getDueAt().isBefore(now)) {
                     item.setCategory("OVERDUE");
                 } else if (item.getDueAt().toLocalDate().equals(date)) {
                     item.setCategory("TODAY");
@@ -63,6 +70,12 @@ public class TodayService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void add(Long userId, String kind, Long id) {
+        add(userId, LocalDate.now(clock), kind, id);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void add(Long userId, LocalDate date, String kind, Long id) {
+        validateDate(date);
         validateItem(kind, id);
         Long membershipVersion = null;
         if ("PERSONAL".equals(kind)) {
@@ -115,7 +128,7 @@ public class TodayService {
         }
         TodayPlanItem plan = new TodayPlanItem();
         plan.setUserId(userId);
-        plan.setPlanDate(LocalDate.now(clock));
+        plan.setPlanDate(date);
         plan.setKind(kind);
         plan.setResourceId(id);
         plan.setMembershipVersion(membershipVersion);
@@ -124,10 +137,22 @@ public class TodayService {
     }
 
     public void remove(Long userId, String kind, Long id) {
+        remove(userId, LocalDate.now(clock), kind, id);
+    }
+
+    public void remove(Long userId, LocalDate date, String kind, Long id) {
+        validateDate(date);
         validateItem(kind, id);
         plans.delete(new LambdaQueryWrapper<TodayPlanItem>()
-            .eq(TodayPlanItem::getUserId, userId).eq(TodayPlanItem::getPlanDate, LocalDate.now(clock))
+            .eq(TodayPlanItem::getUserId, userId).eq(TodayPlanItem::getPlanDate, date)
             .eq(TodayPlanItem::getKind, kind).eq(TodayPlanItem::getResourceId, id));
+    }
+
+    private void validateDate(LocalDate date) {
+        LocalDate today = LocalDate.now(clock);
+        if (date == null || date.isBefore(today) || date.isAfter(today.plusDays(6))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "计划日期必须在今天至未来第6天之间");
+        }
     }
 
     private void validateItem(String kind, Long id) {

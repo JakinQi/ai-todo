@@ -8,6 +8,7 @@ import {
   ClipboardPlus,
   Crown,
   Flag,
+  GitBranch,
   FolderPlus,
   LogOut,
   ListTodo,
@@ -383,6 +384,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeRoleMenuO
               <span>
                 <strong>{{ task.title }}</strong>
                 <small>{{ priorityText(task.priority) }}优先级 · {{ task.creatorName }} 创建</small>
+                <small v-if="task.blocked" class="task-blocked-label"><GitBranch :size="11" />等待 {{ task.blockerCount }} 个前置任务</small>
               </span>
             </span>
             <span class="group-task-assignee-cell">

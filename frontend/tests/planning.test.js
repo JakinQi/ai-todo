@@ -36,6 +36,21 @@ test('recurrence snapshots trimmed template fields without instance status or de
   assert.deepEqual(body.weekdays, [2, 4])
 })
 
+test('Today gives automatic undated recurrences their own group without marking them as manual', () => {
+  const recurrence = { kind: 'PERSONAL', id: 2, title: 'Read', category: 'RECURRENCE', manual: false, dueAt: null }
+  const records = [
+    { kind: 'PERSONAL', id: 1, title: 'Due', category: 'TODAY' },
+    recurrence,
+    { kind: 'PERSONAL', id: 3, title: 'Manual', category: 'MANUAL', manual: true }
+  ]
+  const groups = groupTodayRecords(records)
+  assert.deepEqual(groups.map(group => group.key), ['TODAY', 'RECURRENCE', 'MANUAL'])
+  assert.equal(groups[1].label, '今日周期任务')
+  assert.equal(groups[1].records[0], recurrence)
+  assert.equal(recurrence.manual, false)
+  assert.equal(recurrence.dueAt, null)
+})
+
 test('recurrence validates weekly cardinality, month range, dates, time, and 100 steps', () => {
   const body = recurrenceBody({ title: 'Read', priority: 'MEDIUM' }, recurrenceDefaults(), [])
   assert.match(recurrenceError({ ...body, frequency: 'WEEKLY', weekdays: [1, 2] }), /一个星期/)
@@ -46,4 +61,15 @@ test('recurrence validates weekly cardinality, month range, dates, time, and 100
   assert.match(recurrenceError({ ...body, dueTime: '24:00' }), /截止时间/)
   assert.match(recurrenceError({ ...body, stepTitles: Array(101).fill('Step') }), /100 个步骤/)
   assert.equal(recurrenceError({ ...body, stepTitles: Array(100).fill('Step') }), '')
+})
+
+test('future previews have stable distinct keys and join TODO filters without pretending to be tasks', () => {
+  const first = { preview: true, id: null, kind: 'PERSONAL', recurrenceRuleId: 8, occurrenceDate: '2026-11-06', title: 'Read', priority: 'HIGH', category: 'RECURRENCE' }
+  const second = { ...first, occurrenceDate: '2026-11-07' }
+  const third = { ...first, recurrenceRuleId: 9 }
+  assert.equal(new Set([first, second, third].map(todayItemKey)).size, 3)
+  assert.equal(groupTodayRecords([first], 'Read', { status: 'TODO', priority: 'HIGH' })[0].records[0], first)
+  assert.deepEqual(groupTodayRecords([first], '', { status: 'IN_PROGRESS' }), [])
+  assert.equal(first.status, undefined)
+  assert.equal(first.id, null)
 })

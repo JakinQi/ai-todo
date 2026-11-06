@@ -26,6 +26,10 @@ public class GroupTaskResponse {
 
     private String status;
 
+    private boolean blocked;
+
+    private long blockerCount;
+
     private String priority;
 
     private LocalDateTime dueAt;

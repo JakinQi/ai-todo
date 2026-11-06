@@ -13,10 +13,8 @@ import TaskWorkspace from './components/tasks/TaskWorkspace.vue'
 import TaskComposer from './components/tasks/TaskComposer.vue'
 import TodayList from './components/tasks/TodayList.vue'
 import TodayButton from './components/tasks/TodayButton.vue'
-import RecurrenceSettings from './components/tasks/RecurrenceSettings.vue'
-import RecurrenceManager from './components/tasks/RecurrenceManager.vue'
-import RecurrencePanel from './components/tasks/RecurrencePanel.vue'
 import { useToday } from './composables/useToday'
+import { usePlanning } from './composables/usePlanning'
 import { createRecurrence } from './services/planning'
 import { assignmentFromToday, recurrenceBody, recurrenceDefaults, recurrenceError } from './utils/planning'
 import DueWheelPicker from './components/common/DueWheelPicker.vue'
@@ -110,6 +108,10 @@ const GroupManagement = defineAsyncComponent(() => import('./components/groups/G
 const GroupTaskDetail = defineAsyncComponent(() => import('./components/groups/GroupTaskDetail.vue'))
 const CollaborationCenter = defineAsyncComponent(() => import('./components/groups/CollaborationCenter.vue'))
 const MyCollaborations = defineAsyncComponent(() => import('./components/groups/MyCollaborations.vue'))
+const PlanningWeek = defineAsyncComponent(() => import('./components/tasks/PlanningWeek.vue'))
+const RecurrenceSettings = defineAsyncComponent(() => import('./components/tasks/RecurrenceSettings.vue'))
+const RecurrenceManager = defineAsyncComponent(() => import('./components/tasks/RecurrenceManager.vue'))
+const RecurrencePanel = defineAsyncComponent(() => import('./components/tasks/RecurrencePanel.vue'))
 const completionCandidate = ref(null)
 const completionSubmitting = ref(false)
 const completionError = ref('')
@@ -129,6 +131,7 @@ const groupTaskFilters = reactive({ keyword: '', status: '', assigneeFilter: 'AL
 const authMode = ref('login')
 const user = ref(null)
 const todayPlan = useToday(user)
+const planningWeek = usePlanning(user)
 const todayBusy = ref(false)
 let todayActionId = 0
 const recurrenceEnabled = ref(false)
@@ -539,6 +542,7 @@ const doneTaskSnapshot = computed(() => allTasksSnapshot.value.filter((task) => 
 const views = computed(() => [
   { key: 'all', label: '全部任务', icon: ListTodo, count: allTasksSnapshot.value.length },
   { key: 'today', label: '今日待办', icon: Sparkles, count: todayPlan.data.value.remaining },
+  { key: 'week', label: '未来 7 天', icon: CalendarDays, count: null },
   { key: 'planned', label: '计划内', icon: CalendarDays, count: plannedTaskSnapshot.value.length },
   { key: 'important', label: '重要', icon: Star, count: importantTaskSnapshot.value.length },
   { key: 'progress', label: '进行中', icon: RefreshCw, count: inProgressTaskSnapshot.value.length },
@@ -702,6 +706,14 @@ const currentView = computed(() => views.value.find((item) => item.key === activ
 const workspaceToday = computed(() => {
   if (activeView.value !== 'today') return null
   return { ...todayPlan.data.value, date: todayPlan.data.value.date || todayPlan.clockDate.value }
+})
+const workspaceWeek = computed(() => {
+  if (activeView.value !== 'week' || !planningWeek.current.value) return null
+  return planningWeek.data.value.days.reduce((summary, day) => ({
+    remaining: summary.remaining + day.remaining,
+    completed: summary.completed + day.completed,
+    previewCount: summary.previewCount + day.previewCount
+  }), { remaining: 0, completed: 0, previewCount: 0 })
 })
 const isLogin = computed(() => authMode.value === 'login')
 const isAuthValid = computed(() => {
@@ -1142,6 +1154,7 @@ async function submitRecurrenceCreation(body, addToToday) {
 }
 
 async function openTodayItem(item) {
+  if (item.preview) return
   if (todayBusy.value) return
   if (item.kind === 'PERSONAL') return openTaskDetail(item)
   const id = ++todayActionId
@@ -1163,6 +1176,7 @@ async function openTodayItem(item) {
 }
 
 async function completeTodayItem(item, confirmed = false) {
+  if (item.preview) return false
   if (todayBusy.value || completionChecking.value || personalStatusSaving.value) return false
   if (item.kind === 'PERSONAL') return handleStatusChange(item, 'DONE', confirmed)
   if (item.kind === 'GROUP_TASK' && !confirmed && !await checkCompletion('TODAY_GROUP', item, item.groupId)) return false
@@ -1174,6 +1188,7 @@ async function completeTodayItem(item, confirmed = false) {
     else await updateGroupTaskStatus(item.groupId, item.id, 'DONE')
     if (owner !== user.value?.id) return false
     await todayPlan.refresh()
+    if (activeView.value === 'week') await planningWeek.refresh()
     return true
   } catch (error) {
     if (owner === user.value?.id) {
@@ -1768,7 +1783,7 @@ async function selectView(key) {
     listFilters.priority = ''
   }
 
-  if (key === 'collaboration') {
+  if (key === 'collaboration' || key === 'week') {
     closeTaskDetail()
     closeComposer()
     closeAiAdvisor()
@@ -1779,7 +1794,7 @@ async function selectView(key) {
 
 async function setListStatus(status) {
   listFilters.status = status
-  if (activeView.value === 'today') return
+  if (activeView.value === 'today' || activeView.value === 'week') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -1787,7 +1802,7 @@ async function setListStatus(status) {
 
 async function setListPriority(priority) {
   listFilters.priority = priority
-  if (activeView.value === 'today') return
+  if (activeView.value === 'today' || activeView.value === 'week') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -1797,14 +1812,14 @@ async function clearListFilters() {
   listFilters.status = ''
   listFilters.priority = ''
   query.value = ''
-  if (activeView.value === 'today') return
+  if (activeView.value === 'today' || activeView.value === 'week') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
 }
 
 async function applyKeywordSearch() {
-  if (activeView.value === 'today') return
+  if (activeView.value === 'today' || activeView.value === 'week') return
   activeView.value = 'all'
   taskPage.page = 1
   await refreshTasks()
@@ -3048,7 +3063,10 @@ async function openGroupTaskDetail(task) {
   const groupId = selectedGroup.value.id
   const taskId = task.id
   const requestId = ++groupTaskDetailRequestId
-  selectedGroupTask.value = task
+  // Dependency links only carry an id; hydrate the editor after the full task arrives.
+  if (typeof task.title === 'string' && typeof task.status === 'string') {
+    selectedGroupTask.value = task
+  }
   groupTaskDetailError.value = ''
   isGroupTaskDetailLoading.value = true
 
@@ -3057,8 +3075,7 @@ async function openGroupTaskDetail(task) {
 
     if (
       requestId === groupTaskDetailRequestId &&
-      String(selectedGroup.value?.id) === String(groupId) &&
-      String(selectedGroupTask.value?.id) === String(taskId)
+      String(selectedGroup.value?.id) === String(groupId)
     ) {
       selectedGroupTask.value = detail
     }
@@ -3102,6 +3119,18 @@ function replaceGroupTask(updatedTask) {
 
   if (String(createdGroupTask.value?.id) === String(updatedTask.id)) {
     createdGroupTask.value = updatedTask
+  }
+}
+
+function applyDependencySummary(summary) {
+  if (String(summary.groupId) !== String(selectedGroup.value?.id)) return
+  const blockerCount = summary.prerequisites.filter(item => item.blocking).length
+  groupTasks.value = groupTasks.value.map(task => {
+    if (String(task.id) === String(summary.taskId)) return { ...task, blocked: summary.blocked, blockerCount }
+    return task
+  })
+  if (String(selectedGroupTask.value?.id) === String(summary.taskId)) {
+    selectedGroupTask.value = { ...selectedGroupTask.value, blocked: summary.blocked, blockerCount }
   }
 }
 
@@ -3849,6 +3878,8 @@ function updateCreateStep(stepId, title) {
         :pending-invitation-count="pendingInvitationCount"
         :current-view="currentView"
         :today="workspaceToday"
+        :planning="activeView === 'week'"
+        :week-summary="workspaceWeek"
         :success-message="successMessage"
         :reminders="reminders"
         :has-list-filters="hasListFilters"
@@ -3883,11 +3914,14 @@ function updateCreateStep(stepId, title) {
         @change-page="changePage"
         @change-page-size="changePageSize"
       >
+        <template #planning>
+          <PlanningWeek v-if="activeView === 'week'" :query="query" :filters="listFilters" :busy="todayBusy || completionChecking || personalStatusSaving || completionSubmitting" @open="openTodayItem" @complete="completeTodayItem" @recurrence-changed="handleRecurrenceChanged" />
+        </template>
         <template #today>
           <TodayList :query="query" :filters="listFilters" :busy="todayBusy || completionChecking || personalStatusSaving || completionSubmitting" @open="openTodayItem" @complete="completeTodayItem" />
         </template>
         <template #recurrences>
-          <RecurrenceManager @changed="handleRecurrenceChanged" />
+          <RecurrenceManager v-if="activeView !== 'week'" @changed="handleRecurrenceChanged" />
         </template>
         <template #assistant>
           <AiAdvisor
@@ -4039,6 +4073,9 @@ function updateCreateStep(stepId, title) {
       @status-change="handleUpdateGroupTaskStatus"
       @assignee-change="handleUpdateGroupTaskAssignee"
       @assignment-changed="collaborationRef?.refresh()"
+      @dependencies-changed="refreshGroupTasks()"
+      @dependency-summary="applyDependencySummary"
+      @open-related-task="openGroupTaskDetail"
       @delete="openGroupTaskDeleteConfirm"
       @clear-error="groupTaskDetailError = ''"
       @resize-start="startDetailResize"

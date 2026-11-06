@@ -27,6 +27,8 @@ import { formatDueAt } from '../../utils/dateTime'
 import { isTaskOverdue, priorityText, statusText } from '../../utils/tasks'
 
 defineProps({
+  planning: Boolean,
+  weekSummary: { type: Object, default: null },
   today: { type: Object, default: null },
   successMessage: { type: String, default: '' },
   statusBusy: Boolean,
@@ -143,7 +145,7 @@ defineExpose({
         <b v-if="pendingInvitationCount">{{ pendingInvitationCount > 99 ? '99+' : pendingInvitationCount }}</b>
       </button>
       <p v-if="today" class="date-line">{{ today.date }} · 上海时间</p>
-      <p v-else class="date-line">{{ new Date().toLocaleDateString('zh-CN', { weekday: 'long', month: 'long', day: 'numeric' }) }}</p>
+      <p v-else class="date-line">{{ new Date().toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', weekday: 'long', month: 'long', day: 'numeric' }) }}</p>
       <h1>{{ currentView.label }}</h1>
     </div>
 
@@ -260,7 +262,8 @@ defineExpose({
 
   </header>
 
-  <div v-if="today" class="board-summary" aria-label="今日待办概览">
+  <div v-if="planning" class="board-summary" aria-label="七日规划概览"><template v-if="weekSummary"><span><b>{{ weekSummary.remaining }}</b> 项待办安排</span><span><b>{{ weekSummary.completed }}</b> 项已完成</span><span class="planning-summary-preview"><b>{{ weekSummary.previewCount }}</b> 项周期预览</span></template><span>上海时间</span></div>
+  <div v-else-if="today" class="board-summary" aria-label="今日待办概览">
     <span><b>{{ today.total }}</b> 今日总计</span><span><b>{{ today.completed }}</b> 今日已完成</span><span><b>{{ today.remaining }}</b> 剩余</span>
   </div>
   <div v-else class="board-summary" aria-label="任务概览">
@@ -281,7 +284,8 @@ defineExpose({
     <button type="button" @click="emit('retry')">重试</button>
   </div>
 
-  <slot v-if="today" name="today" />
+  <slot v-if="planning" name="planning" />
+  <slot v-else-if="today" name="today" />
   <div v-else-if="isLoading" class="task-list">
     <template v-for="index in 5" :key="index">
       <div class="task-skeleton" aria-hidden="true">
@@ -454,7 +458,7 @@ defineExpose({
   </div>
 
   <div class="task-bottom-area">
-  <div v-if="!today && (page.pages > 1 || page.total > 10)" class="pagination-bar">
+  <div v-if="!today && !planning && (page.pages > 1 || page.total > 10)" class="pagination-bar">
     <div class="page-info">
       <span>共 {{ page.total }} 条</span>
       <strong>{{ page.page }} / {{ page.pages || 1 }}</strong>

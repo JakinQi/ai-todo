@@ -31,6 +31,20 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
                 task.title,
                 task.description,
                 task.status,
+                (task.status != 'DONE' AND EXISTS (
+                    SELECT 1 FROM group_task_dependencies dependency
+                    JOIN group_tasks prerequisite ON prerequisite.id = dependency.prerequisite_task_id
+                        AND prerequisite.group_id = task.group_id
+                    WHERE dependency.group_id = task.group_id AND dependency.task_id = task.id
+                        AND prerequisite.status != 'DONE'
+                )) AS blocked,
+                CASE WHEN task.status = 'DONE' THEN 0 ELSE (
+                    SELECT COUNT(*) FROM group_task_dependencies dependency
+                    JOIN group_tasks prerequisite ON prerequisite.id = dependency.prerequisite_task_id
+                        AND prerequisite.group_id = task.group_id
+                    WHERE dependency.group_id = task.group_id AND dependency.task_id = task.id
+                        AND prerequisite.status != 'DONE'
+                ) END AS blockerCount,
                 task.priority,
                 task.due_at AS dueAt,
                 task.created_at AS createdAt,
@@ -89,6 +103,20 @@ public interface GroupTaskMapper extends BaseMapper<GroupTask>{
                 task.title,
                 task.description,
                 task.status,
+                (task.status != 'DONE' AND EXISTS (
+                    SELECT 1 FROM group_task_dependencies dependency
+                    JOIN group_tasks prerequisite ON prerequisite.id = dependency.prerequisite_task_id
+                        AND prerequisite.group_id = task.group_id
+                    WHERE dependency.group_id = task.group_id AND dependency.task_id = task.id
+                        AND prerequisite.status != 'DONE'
+                )) AS blocked,
+                CASE WHEN task.status = 'DONE' THEN 0 ELSE (
+                    SELECT COUNT(*) FROM group_task_dependencies dependency
+                    JOIN group_tasks prerequisite ON prerequisite.id = dependency.prerequisite_task_id
+                        AND prerequisite.group_id = task.group_id
+                    WHERE dependency.group_id = task.group_id AND dependency.task_id = task.id
+                        AND prerequisite.status != 'DONE'
+                ) END AS blockerCount,
                 task.priority,
                 task.due_at AS dueAt,
                 task.created_at AS createdAt,

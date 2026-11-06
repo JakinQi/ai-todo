@@ -6,6 +6,8 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -58,6 +60,47 @@ public class TaskRecurrenceService {
 
     public TaskRecurrenceResponse get(Long userId, Long ruleId) {
         return toResponse(requireOwned(rules.selectById(ruleId), userId));
+    }
+
+    /** Read-only projection: never reserves a period or creates a future task. */
+    public List<TaskRecurrencePreview> preview(Long userId, LocalDate start, LocalDate end) {
+        if (start == null || end == null || end.isBefore(start) || end.isAfter(start.plusDays(6))) {
+            throw badRequest("周期预览范围必须在7天以内");
+        }
+        List<TaskRecurrenceRule> active = rules.selectList(new LambdaQueryWrapper<TaskRecurrenceRule>()
+            .eq(TaskRecurrenceRule::getUserId, userId).eq(TaskRecurrenceRule::getStatus, "ACTIVE")
+            .le(TaskRecurrenceRule::getStartDate, end)
+            .and(query -> query.isNull(TaskRecurrenceRule::getEndDate)
+                .or().ge(TaskRecurrenceRule::getEndDate, start))
+            .orderByAsc(TaskRecurrenceRule::getId));
+        if (active.isEmpty()) {
+            return List.of();
+        }
+        List<Long> ruleIds = active.stream().map(TaskRecurrenceRule::getId).toList();
+        Set<String> reserved = new HashSet<>();
+        for (TaskRecurrenceOccurrence occurrence : occurrences.selectList(
+                new LambdaQueryWrapper<TaskRecurrenceOccurrence>()
+                    .in(TaskRecurrenceOccurrence::getRuleId, ruleIds)
+                    .between(TaskRecurrenceOccurrence::getOccurrenceDate, start, end))) {
+            // A deleted instance still owns its period through the durable ledger.
+            reserved.add(occurrence.getRuleId() + ":" + occurrence.getOccurrenceDate());
+        }
+        List<TaskRecurrencePreview> result = new ArrayList<>();
+        for (TaskRecurrenceRule rule : active) {
+            for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
+                if (!date.equals(latestEligibleDate(rule, date))
+                        || reserved.contains(rule.getId() + ":" + date)) {
+                    continue;
+                }
+                LocalDateTime dueAt = null;
+                if (rule.getDueTime() != null) {
+                    dueAt = date.atTime(rule.getDueTime());
+                }
+                result.add(new TaskRecurrencePreview(rule.getId(), date, rule.getTitle(),
+                    rule.getPriority(), dueAt, label(rule)));
+            }
+        }
+        return result;
     }
 
     /** Replaces the full future template, never modifying already-created tasks or steps. */

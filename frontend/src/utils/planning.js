@@ -5,6 +5,7 @@ export function shanghaiDate(now = new Date()) {
 }
 
 export function todayItemKey(item) {
+  if (item.preview) return `PREVIEW:${item.recurrenceRuleId}:${item.occurrenceDate}`
   return `${item.kind}:${item.id}`
 }
 
@@ -15,10 +16,12 @@ export function assignmentFromToday(item) {
 }
 
 export function groupTodayRecords(records, keyword = '', filters = {}) {
-  const labels = { OVERDUE: '已逾期', TODAY: '今天截止', MANUAL: '今日计划' }
+  const labels = { OVERDUE: '已逾期', TODAY: '今天截止', RECURRENCE: '今日周期任务', MANUAL: '今日计划' }
   const search = keyword.trim().toLocaleLowerCase()
   const visible = records.filter(item => {
-    if (filters.status && item.status !== filters.status) return false
+    let status = item.status
+    if (item.preview) status = 'TODO'
+    if (filters.status && status !== filters.status) return false
     if (filters.priority && item.priority !== filters.priority) return false
     return [item.title, item.taskTitle, item.groupName].filter(Boolean).join(' ').toLocaleLowerCase().includes(search)
   })

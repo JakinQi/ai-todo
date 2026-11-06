@@ -35,6 +35,7 @@ import { groupInitial, groupRoleLabel } from '../../utils/groups'
 import { priorityText, statusText } from '../../utils/tasks'
 import { dueUpdate } from '../../utils/taskEditing'
 const GroupTaskSteps = defineAsyncComponent(() => import('./GroupTaskSteps.vue'))
+const GroupTaskDependencies = defineAsyncComponent(() => import('./GroupTaskDependencies.vue'))
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -66,6 +67,9 @@ const emit = defineEmits([
   'status-change',
   'assignee-change',
   'assignment-changed',
+  'dependencies-changed',
+  'dependency-summary',
+  'open-related-task',
   'delete',
   'clear-error',
   'resize-start',
@@ -284,6 +288,8 @@ watch(() => props.task.id, hydrateDraft, { immediate: true })
         <TodayButton v-if="!readonly && task.status !== 'DONE' && String(task.assigneeId) === String(userId)" kind="GROUP_TASK" :id="task.id" :disabled="isBusy" />
 
         <GroupTaskSteps :group-id="groupId" :task="task" :user-id="userId" :members="members" :can-manage="canUpdateStatus" :readonly="readonly" :focus-step-id="focusStepId" @assignment-changed="emit('assignment-changed')" />
+
+        <GroupTaskDependencies :group-id="groupId" :task-id="task.id" :can-manage="canManage" :readonly="readonly" :disabled="isBusy" @changed="emit('dependencies-changed')" @summary="emit('dependency-summary', $event)" @open-task="emit('open-related-task', $event)" />
 
         <div class="property-stack group-task-property-stack">
           <section class="property-item status-item" :class="{ expanded: expandedSection === 'status', readonly: !canUpdateStatus }">

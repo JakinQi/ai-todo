@@ -23,6 +23,7 @@ import com.qijx.aitodo.group.dto.GroupAssignmentChange;
 import com.qijx.aitodo.common.dto.TaskCompletionPreview;
 import com.qijx.aitodo.group.entity.GroupTaskStep;
 import com.qijx.aitodo.group.mapper.GroupTaskStepMapper;
+import com.qijx.aitodo.group.mapper.GroupTaskDependencyMapper;
 import com.qijx.aitodo.group.entity.GroupTask;
 import com.qijx.aitodo.group.entity.TaskGroup;
 import com.qijx.aitodo.group.entity.TaskGroupMember;
@@ -42,11 +43,12 @@ public class GroupTaskService {
     private final GroupTaskStepMapper steps;
     private final GroupNotificationService notifications;
     private final Clock clock;
+    private final GroupTaskDependencyMapper dependencies;
 
     public GroupTaskService(GroupTaskMapper groupTaskMapper, TaskGroupMapper taskGroupMapper,
                             TaskGroupMemberMapper taskGroupMemberMapper, UserMapper userMapper,
                             GroupAccessService access, GroupTaskStepMapper steps,
-                            GroupNotificationService notifications, Clock clock){
+                            GroupNotificationService notifications, Clock clock, GroupTaskDependencyMapper dependencies){
         this.groupTaskMapper = groupTaskMapper;
         this.taskGroupMapper = taskGroupMapper;
         this.taskGroupMemberMapper = taskGroupMemberMapper;
@@ -55,6 +57,7 @@ public class GroupTaskService {
         this.steps = steps;
         this.notifications = notifications;
         this.clock = clock;
+        this.dependencies = dependencies;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -433,6 +436,12 @@ public class GroupTaskService {
         response.setTitle(task.getTitle());
         response.setDescription(task.getDescription());
         response.setStatus(task.getStatus());
+        long blockers = 0;
+        if (!"DONE".equals(task.getStatus())) {
+            blockers = dependencies.countBlockers(task.getGroupId(), task.getId());
+        }
+        response.setBlocked(blockers > 0);
+        response.setBlockerCount(blockers);
         response.setPriority(task.getPriority());
         response.setDueAt(task.getDueAt());
         response.setCreatedAt(task.getCreatedAt());

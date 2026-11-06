@@ -1,0 +1,76 @@
+.task-dependencies { container: dependencies / inline-size; min-width: 0; padding: 16px 0; border-top: 1px solid var(--color-divider); scroll-margin-top: 100px; }
+.task-dependencies > header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
+.task-dependencies > header > div, .dependency-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dependency-heading { display: grid; grid-template-columns: 34px minmax(0, 1fr) 15px; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 3px 0; color: #607c8c; background: transparent; text-align: left; cursor: pointer; }
+.dependency-heading-mark { display: grid; place-items: center; width: 34px; height: 36px; color: #7d9eaf; background: linear-gradient(135deg, #f9fdff, #eaf3f8); border: 1px solid #fff; border-radius: 7px; box-shadow: var(--shadow-control); }
+.dependency-heading > span:nth-child(2) { display: grid; gap: 5px; min-width: 0; }
+.dependency-heading strong { color: #4d697c; font-size: 13px; font-weight: 600; }
+.dependency-heading small { color: #9aadb9; font-size: 10px; overflow-wrap: anywhere; }
+.dependency-heading > svg { color: #a1b5c0; transition: transform 300ms var(--motion-spring); }
+.dependency-heading > .rotated { transform: rotate(180deg); }
+.task-dependencies > header .icon-button { width: 29px; height: 29px; font-size: 12px; }
+.dependency-count, .group-task-title-cell .task-blocked-label { display: inline-flex; align-items: center; gap: 5px; width: fit-content; max-width: 100%; padding: 4px 7px; color: #aa886a; background: #f7efe6; border: 1px solid #f0e0d2; border-radius: 5px; font-size: 10px; line-height: 1.4; }
+.dependency-body-motion { display: grid; grid-template-rows: 1fr; }
+.dependency-body { min-height: 0; overflow: hidden; }
+.dependency-warning, .dependency-ready { display: flex; align-items: center; gap: 8px; margin: 13px 0; font-size: 11px; line-height: 1.7; }
+.dependency-warning { padding: 9px 11px; color: #ac8a70; background: #fbf4edd9; border: 1px solid #f2e6db; border-radius: 6px; }
+.dependency-warning > svg { flex-shrink: 0; }
+.dependency-ready { color: #8ca79f; }
+.dependency-empty { color: #a1b1ba; font-size: 12px; line-height: 1.7; margin-block: 12px; }
+.dependency-section-label { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; color: #8da3b0; font-size: 11px; font-weight: 550; }
+.dependency-section-label small { min-width: 18px; padding: 2px 5px; color: #99acb8; background: #edf3f7; border-radius: 4px; text-align: center; font-size: 10px; }
+.dependency-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 13px 0; border-bottom: 1px solid #e8eff3; }
+.dependency-node { display: grid; place-items: center; width: 24px; height: 26px; color: #99afbd; background: #f0f5f9; border: 1px solid #fff; border-radius: 5px; }
+.dependency-row.blocking .dependency-node { color: #b6967d; background: #f8f0e9; }
+.dependency-node.done { color: #86a99c; background: #ecf5f0; }
+.dependency-task-link { display: grid; gap: 5px; min-width: 0; padding: 0; color: #566f80; background: transparent; text-align: left; cursor: pointer; }
+.dependency-task-link strong { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 1.7; font-weight: 550; overflow-wrap: anywhere; }
+.dependency-task-link strong > svg { flex-shrink: 0; color: #adbfca; opacity: 0; transform: translateX(-3px); transition: opacity 180ms, transform 220ms; }
+.dependency-task-link:hover strong > svg, .dependency-task-link:focus-visible strong > svg { opacity: 1; transform: none; }
+.dependency-task-link small { color: #9baebb; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.dependency-row.blocking .dependency-task-link small { color: #b29b87; }
+.dependency-reason { display: block; padding: 7px 9px; margin-top: 3px; color: #879da9; background: #f5f9fc; border-left: 2px solid #deebf3; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.dependency-actions { display: flex; gap: 3px; flex-shrink: 0; }
+.dependency-actions .icon-button { width: 27px; height: 28px; color: #9bafbb; background: transparent; box-shadow: none; }
+.dependency-actions .icon-button:hover { color: #5e859c; background: #edf5fa; }
+.dependency-editor { display: grid; gap: 12px; padding: 12px; margin: 14px 0; background: var(--glass-surface); border: 1px solid #fff; border-radius: 8px; box-shadow: var(--glass-shadow); }
+.dependency-editor-heading { padding-bottom: 8px; color: #6c899a; border-bottom: 1px solid #e5eef3; font-size: 12px; }
+.dependency-editor-heading .icon-button { width: 26px; height: 26px; box-shadow: none; }
+.dependency-search { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 7px; align-items: center; }
+.dependency-search input, .dependency-editor textarea { width: 100%; min-width: 0; padding: 9px 10px; color: #5b798b; background: #ffffffd6; border: 1px solid #dce8f0; border-radius: 6px; font-size: 12px; line-height: 1.7; }
+.dependency-search input:focus, .dependency-editor textarea:focus { outline: none; border-color: #aac5d5; box-shadow: 0 0 0 3px #d7e8f44d; }
+.dependency-editor textarea { min-height: 74px; resize: vertical; }
+.dependency-editor label { display: grid; gap: 8px; color: #839caa; font-size: 11px; }
+.dependency-editor label > span { display: flex; justify-content: space-between; gap: 8px; }
+.dependency-editor label small { color: #a9bac5; font-size: 10px; }
+.dependency-candidate { display: grid; grid-template-columns: minmax(0, 1fr) auto 14px; align-items: center; gap: 8px; min-height: 40px; padding: 8px; color: #6e889a; background: transparent; border-radius: 5px; text-align: left; font-size: 12px; cursor: pointer; transition: background 180ms; }
+.dependency-candidate:hover { color: #496b82; background: #edf5fa; }
+.dependency-candidate > span { min-width: 0; overflow-wrap: anywhere; }
+.dependency-candidate small { color: #a1b3bf; font-size: 10px; }
+.dependency-pagination, .dependency-selected { display: flex; align-items: center; justify-content: space-between; gap: 9px; color: #7f9aaa; font-size: 11px; }
+.dependency-selected { justify-content: flex-start; padding: 9px 10px; background: #edf5fa; border: 1px solid #deebf4; border-radius: 6px; }
+.dependency-selected > svg { flex-shrink: 0; }
+.dependency-selected strong { flex: 1; min-width: 0; color: #577c92; font-size: 12px; font-weight: 550; line-height: 1.6; overflow-wrap: anywhere; }
+.dependency-selected .icon-button { width: 24px; height: 24px; background: transparent; box-shadow: none; }
+.dependency-save { justify-self: end; min-height: 34px; padding-inline: 12px; color: #fff; background: #64879a; border: 1px solid #7296a8; box-shadow: 0 3px 9px #4c73851a, inset 0 1px 0 #ffffff2e; }
+.dependency-downstream { margin-top: 16px; }
+.dependency-dependent { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 9px; width: 100%; min-height: 49px; padding: 10px 0 10px calc(var(--dependency-depth, 0) * 10px); color: #a4b8c5; background: transparent; border-bottom: 1px solid #edf2f5; text-align: left; cursor: pointer; }
+.dependency-dependent > span { display: grid; gap: 5px; min-width: 0; }
+.dependency-dependent strong { color: #7893a4; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.dependency-dependent small { color: #a5b6c2; font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+.dependency-dependent .dependency-waiting { color: #b19d89; }
+.dependency-dependent:hover strong { color: #4c738b; }
+.dependency-expand-enter-active, .dependency-expand-leave-active { transition: grid-template-rows 340ms var(--motion-spring), opacity 230ms; }
+.dependency-expand-enter-from, .dependency-expand-leave-to { grid-template-rows: 0fr; opacity: 0; }
+.dependency-editor-enter-active, .dependency-editor-leave-active { transition: opacity 200ms, transform 280ms var(--motion-spring); }
+.dependency-editor-enter-from, .dependency-editor-leave-to { opacity: 0; transform: translateY(-5px); }
+@container dependencies (max-width: 330px) {
+  .task-dependencies > header { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .dependency-count { grid-column: 1; grid-row: 2; margin-left: 44px; margin-top: -4px; }
+  .task-dependencies > header > div { grid-column: 2; grid-row: 1 / span 2; }
+  .dependency-row { gap: 7px; }
+  .dependency-actions { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dependency-heading > svg, .dependency-task-link strong > svg, .dependency-expand-enter-active, .dependency-expand-leave-active, .dependency-editor-enter-active, .dependency-editor-leave-active { transition: none; }
+}

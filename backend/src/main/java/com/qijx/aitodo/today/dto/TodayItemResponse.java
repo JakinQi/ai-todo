@@ -1,6 +1,7 @@
 package com.qijx.aitodo.today.dto;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import lombok.Data;
 
 @Data
@@ -19,4 +20,6 @@ public class TodayItemResponse {
     private boolean manual;
     private Long recurrenceRuleId;
     private String recurrenceLabel;
+    private LocalDate occurrenceDate;
+    private boolean preview;
 }

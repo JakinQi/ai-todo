@@ -58,10 +58,21 @@ export function useToday(user) {
     window.clearTimeout(writeTimer)
     writeTimer = window.setTimeout(refresh, 100)
   }
-  function checkDate() {
+  function checkToday() {
     const date = shanghaiDate()
     if (date !== clockDate.value || (user.value && data.value.date !== date)) {
       clockDate.value = date
+      void refresh()
+      return
+    }
+    if (!user.value || loading.value) return
+    const now = Date.now()
+    const crossedDeadline = data.value.records.some(item => {
+      if (!item.dueAt || item.category === 'OVERDUE') return false
+      // API deadlines use Shanghai wall time, independent of the browser's timezone.
+      return Date.parse(`${item.dueAt}+08:00`) < now
+    })
+    if (crossedDeadline) {
       void refresh()
     }
   }
@@ -85,7 +96,7 @@ export function useToday(user) {
   onMounted(() => {
     window.addEventListener('focus', onFocus)
     window.addEventListener('ai-todo:write', afterWrite)
-    timer = window.setInterval(checkDate, 15000)
+    timer = window.setInterval(checkToday, 15000)
   })
   onBeforeUnmount(() => {
     generation++

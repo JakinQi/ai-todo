@@ -103,6 +103,8 @@ class GroupLifecycleIntegrationTest {
     @Autowired TaskGroupMemberMapper memberMapper;
     @Autowired GroupRejoinRequestMapper requestMapper;
     @Autowired GroupTaskController taskController;
+    @Autowired GroupTaskDependencyService dependencies;
+    @Autowired GroupTaskDependencyController dependencyController;
     @Autowired GroupCollaborationController collaborationController;
     @Autowired GroupAssignmentController assignmentController;
     @Autowired GroupTaskStepController stepController;
@@ -1131,6 +1133,176 @@ class GroupLifecycleIntegrationTest {
         assertEquals(2L, taskMapper.selectById(task.getId()).getAssigneeId());
         mvc.perform(patch(path).contentType("application/json").content(body)).andExpect(status().isConflict());
         mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void dependenciesDeduplicateUpdateReasonsAndComputeBlockingWithoutChangingTaskStates() {
+        var a = task(3L, "API");
+        var b = task(4L, "Integration");
+        var c = task(null, "QA");
+        dependencies.put(1L, groupId, b.getId(), a.getId(), " wait for API ");
+        dependencies.put(2L, groupId, b.getId(), a.getId(), "wait for API");
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM group_task_dependencies", Integer.class));
+        var detail = dependencies.get(3L, groupId, b.getId());
+        assertTrue(detail.blocked());
+        assertEquals("wait for API", detail.prerequisites().get(0).reason());
+        assertTrue(detail.prerequisites().get(0).blocking());
+        dependencies.put(1L, groupId, b.getId(), a.getId(), "new reason");
+        assertEquals("new reason", dependencies.get(3L, groupId, b.getId()).prerequisites().get(0).reason());
+        dependencies.put(1L, groupId, b.getId(), c.getId(), null);
+        assertTrue(tasks.getGroupTaskDetail(3L, groupId, b.getId()).isBlocked());
+        assertEquals(2, tasks.getGroupTaskDetail(3L, groupId, b.getId()).getBlockerCount());
+        var listed = tasks.listGroupTasks(3L, groupId, 1L, 50L).getRecords().stream()
+            .filter(task -> task.getId().equals(b.getId())).findFirst().orElseThrow();
+        assertTrue(listed.isBlocked());
+        assertEquals(2, listed.getBlockerCount());
+        tasks.updateGroupTaskStatus(3L, groupId, a.getId(), statusRequest("DONE"));
+        assertEquals(1, tasks.getGroupTaskDetail(3L, groupId, b.getId()).getBlockerCount());
+        tasks.updateGroupTaskStatus(1L, groupId, c.getId(), statusRequest("DONE"));
+        assertFalse(dependencies.get(3L, groupId, b.getId()).blocked());
+        assertEquals("TODO", taskMapper.selectById(b.getId()).getStatus());
+        assertNull(taskMapper.selectById(b.getId()).getCompletedAt());
+        tasks.updateGroupTaskStatus(3L, groupId, a.getId(), statusRequest("IN_PROGRESS"));
+        assertTrue(dependencies.get(3L, groupId, b.getId()).blocked());
+        // Dependencies are warnings; existing status permissions and completion rules remain unchanged.
+        assertFalse(tasks.updateGroupTaskStatus(4L, groupId, b.getId(), statusRequest("DONE")).isBlocked());
+        assertFalse(dependencies.get(3L, groupId, b.getId()).blocked());
+        assertEquals(0, tasks.getGroupTaskDetail(3L, groupId, b.getId()).getBlockerCount());
+        tasks.updateGroupTaskStatus(3L, groupId, a.getId(), statusRequest("TODO"));
+        assertEquals("DONE", taskMapper.selectById(b.getId()).getStatus());
+    }
+
+    @Test
+    void dependencyChainsIncludeUniqueDirectAndIndirectDownstreamTasks() {
+        var a = task(null, "A");
+        var b = task(null, "B");
+        var c = task(null, "C");
+        var d = task(null, "D");
+        dependencies.put(1L, groupId, b.getId(), a.getId(), "B waits A");
+        dependencies.put(1L, groupId, c.getId(), a.getId(), "C waits A");
+        dependencies.put(1L, groupId, d.getId(), b.getId(), "D waits B");
+        dependencies.put(1L, groupId, d.getId(), c.getId(), "D waits C");
+        var downstream = dependencies.get(3L, groupId, a.getId()).dependents();
+        assertEquals(3, downstream.size());
+        assertEquals(3, new HashSet<>(downstream.stream().map(item -> item.taskId()).toList()).size());
+        assertEquals(2, downstream.stream().filter(item -> item.taskId().equals(d.getId())).findFirst().orElseThrow().distance());
+        assertTrue(downstream.stream().allMatch(item -> item.blocked()));
+        tasks.updateGroupTaskStatus(1L, groupId, a.getId(), statusRequest("DONE"));
+        assertFalse(dependencies.get(3L, groupId, b.getId()).blocked());
+        assertTrue(dependencies.get(3L, groupId, d.getId()).blocked(), "D still waits for B and C, not just A");
+    }
+
+    @Test
+    void dependenciesRejectSelfCrossGroupAndLongCyclesAtomically() {
+        var a = task(null, "A");
+        var b = task(null, "B");
+        var c = task(null, "C");
+        dependencies.put(1L, groupId, b.getId(), a.getId(), "");
+        dependencies.put(1L, groupId, c.getId(), b.getId(), "");
+        error(400, () -> dependencies.put(1L, groupId, a.getId(), a.getId(), ""));
+        error(409, () -> dependencies.put(1L, groupId, a.getId(), c.getId(), "cycle"));
+        error(409, () -> dependencies.put(1L, groupId, a.getId(), b.getId(), "cycle"));
+        error(400, () -> dependencies.put(1L, groupId, a.getId(), b.getId(), "x".repeat(201)));
+        error(400, () -> dependencies.put(1L, groupId, a.getId(), 0L, ""));
+        GroupCreateRequest group = new GroupCreateRequest();
+        group.setName("other team");
+        long other = groups.createGroup(1L, group).getId();
+        var foreign = tasks.createGroupTask(1L, other, taskRequest(null, "foreign"));
+        error(404, () -> dependencies.put(1L, groupId, a.getId(), foreign.getId(), ""));
+        error(404, () -> dependencies.get(1L, groupId, foreign.getId()));
+        error(404, () -> dependencies.remove(1L, groupId, a.getId(), foreign.getId()));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM group_task_dependencies", Integer.class));
+    }
+
+    @Test
+    void dependencyPermissionsRespectMembershipManagerRolesAndArchive() {
+        var a = task(3L, "A");
+        var b = task(3L, "B");
+        error(403, () -> dependencies.put(3L, groupId, b.getId(), a.getId(), ""));
+        error(403, () -> dependencies.remove(3L, groupId, b.getId(), a.getId()));
+        error(404, () -> dependencies.get(5L, groupId, b.getId()));
+        error(404, () -> dependencies.put(5L, groupId, b.getId(), a.getId(), ""));
+        dependencies.put(2L, groupId, b.getId(), a.getId(), "admin");
+        assertTrue(dependencies.get(3L, groupId, b.getId()).blocked());
+        groups.leaveGroup(3L, groupId);
+        error(404, () -> dependencies.get(3L, groupId, b.getId()));
+        assertTrue(dependencies.get(1L, groupId, b.getId()).blocked());
+        assertEquals(3L, taskMapper.selectById(a.getId()).getAssigneeId());
+        lifecycle.archive(1L, groupId);
+        assertTrue(dependencies.get(2L, groupId, b.getId()).blocked());
+        error(409, () -> dependencies.put(1L, groupId, b.getId(), a.getId(), "changed"));
+        error(409, () -> dependencies.remove(1L, groupId, b.getId(), a.getId()));
+    }
+
+    @Test
+    void removingEdgesOrDeletingPrerequisitesUnblocksWithoutDeletingOtherWork() {
+        var a = task(null, "A");
+        var b = task(null, "B");
+        var c = task(null, "C");
+        dependencies.put(1L, groupId, b.getId(), a.getId(), "");
+        dependencies.put(1L, groupId, c.getId(), b.getId(), "");
+        dependencies.remove(2L, groupId, b.getId(), a.getId());
+        dependencies.remove(2L, groupId, b.getId(), a.getId());
+        assertFalse(dependencies.get(3L, groupId, b.getId()).blocked());
+        assertTrue(dependencies.get(3L, groupId, c.getId()).blocked());
+        tasks.deleteGroupTask(1L, groupId, b.getId());
+        assertFalse(dependencies.get(3L, groupId, c.getId()).blocked());
+        assertNotNull(taskMapper.selectById(a.getId()));
+        assertNotNull(taskMapper.selectById(c.getId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM group_task_dependencies", Integer.class));
+    }
+
+    @Test
+    void concurrentOpposingDependenciesCannotBothCommit() throws Exception {
+        var a = task(null, "A");
+        var b = task(null, "B");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Integer>> attempts = new ArrayList<>();
+            for (var pair : List.of(List.of(a.getId(), b.getId()), List.of(b.getId(), a.getId()))) {
+                attempts.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        dependencies.put(1L, groupId, pair.get(0), pair.get(1), "parallel");
+                        return 204;
+                    } catch (ResponseStatusException exception) {
+                        return exception.getStatusCode().value();
+                    }
+                }));
+            }
+            start.countDown();
+            List<Integer> outcomes = new ArrayList<>();
+            for (var attempt : attempts) outcomes.add(attempt.get(15, TimeUnit.SECONDS));
+            Collections.sort(outcomes);
+            assertEquals(List.of(204, 409), outcomes);
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM group_task_dependencies", Integer.class));
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void dependencyHttpContractValidatesReasonsAndReturnsLiveBlockingInformation() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(dependencyController)
+            .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        var a = task(3L, "A");
+        var b = task(4L, "B");
+        String path = "/api/groups/" + groupId + "/tasks/" + b.getId() + "/dependencies";
+        identity(1L);
+        mvc.perform(put(path + "/" + a.getId()).contentType("application/json").content("{\"reason\":\"waiting API\"}"))
+            .andExpect(status().isNoContent());
+        mvc.perform(put(path + "/" + a.getId()).contentType("application/json").content("{\"reason\":\"" + "x".repeat(201) + "\"}"))
+            .andExpect(status().isBadRequest());
+        identity(3L);
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.blocked").value(true))
+            .andExpect(jsonPath("$.prerequisites[0].taskId").value(a.getId()))
+            .andExpect(jsonPath("$.prerequisites[0].reason").value("waiting API"));
+        mvc.perform(delete(path + "/" + a.getId())).andExpect(status().isForbidden());
+        identity(2L);
+        mvc.perform(delete(path + "/" + a.getId())).andExpect(status().isNoContent());
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.blocked").value(false));
     }
 
     private Set<String> assignmentKeys(GroupAssignmentPageResponse page) {
